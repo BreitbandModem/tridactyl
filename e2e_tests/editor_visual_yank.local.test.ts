@@ -50,6 +50,7 @@ test("visual y copies multiline textarea text without editing or losing its sele
         return [editor.selectionStart, editor.selectionEnd, editor.value, document.activeElement === editor]
     `)).toEqual([0, 7, "one\ntwo", true])
     await driver.get(extensionUrl)
+    await driver.wait(() => driver.executeScript<boolean>("return Boolean(window.tri)"), 10000)
     expect(await driver.executeScript<string>('return tri.excmds.getclip()')).toBe("one\ntwo")
 })
 
@@ -67,5 +68,6 @@ test("visual y copies selected rich text without flattening markup", async () =>
     expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("bold")
     expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(html)
     await driver.get(extensionUrl)
+    await driver.wait(() => driver.executeScript<boolean>("return Boolean(window.tri)"), 10000)
     expect(await driver.executeScript<string>('return tri.excmds.getclip()')).toBe("bold")
 })
