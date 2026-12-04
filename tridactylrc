@@ -41,6 +41,15 @@ bind --mode=input ; text.vim_find_repeat
 bind --mode=input , text.vim_find_repeat_reverse
 # r replaces the character under the caret.
 bind --mode=input r text.vim_replace
+# / and ? prompt on the command line and select matches; n/N repeat them
+# in the same or the opposite direction; * and # search the word under
+# the caret. Searches wrap around and select the match.
+bind --mode=input / composite fillcmdline text.editor_search
+bind --mode=input ? composite fillcmdline text.editor_search_backward
+bind --mode=input n text.editor_search_next
+bind --mode=input N text.editor_search_previous
+bind --mode=input * text.editor_search_word_forward
+bind --mode=input # text.editor_search_word_backward
 bind --mode=input gg text.vim_motion document_start
 bind --mode=input G text.vim_motion document_end
 bind --mode=input <C-u> text.vim_motion half_page_up
