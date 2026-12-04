@@ -212,10 +212,14 @@ Each step is independently shippable and leaves the local suite green.
    **4–7 ms flat at 10/100/200/400 lines** (was 8→254 ms superlinear; seconds
    in Jira). All guard suites pass; the whole e2e batch runtime halved.
    Remaining on the old path: `%`, paragraphs, half-pages, `cw`, text objects.
-2. **Paragraph/half-page via the block list only.** `{`/`}`/`C-u`/`C-d`/`G`/`gg`
-   currently do per-block global-offset measurement; they only need
-   `blocks[i]` + `blockBoundary`. Removes `topLevelBlockOffset` and with it the
-   last whole-document render. Guard: `vim_new_motions`, `vim_blank_line_motion`.
+2. **Paragraph/half-page via the block list only.**
+   **Landed.** `{`/`}` and `C-u`/`C-d` resolve the caret's top-level block and
+   step the block list; `motionTarget` is now pure (textarea-only cases) and
+   `topLevelBlockOffset`/`currentTopLevelIndex`/
+   `contentEditableParagraphTarget`/`blockHalfPageTarget` are deleted. Rich
+   `{`/`}` measure at the timing floor (~5–25 ms at 100 lines, was ~110 ms of
+   per-block global measurement). Guards pass; the only remaining rich paths
+   through the global offset machinery are `%`, `cw` and the text objects.
 3. **Unify word/text-object engines on block-local text.** `w/b/e/iw/aw/iW/aW`
    and visual/operator variants all run on `blockText`; `vim_word_native`
    remains only as the move-by-word effector if we want native cluster
