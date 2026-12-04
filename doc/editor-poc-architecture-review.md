@@ -234,14 +234,27 @@ Each step is independently shippable and leaves the local suite green.
 4. **Structural cleanup.** Part one **landed**: `caretBlock` extracted (five
    copies of the block-resolution pattern collapsed), `operator_apply`'s
    13-branch ternary chain became a dispatch table, and the content proxy's
-   mode-transition if/else chain became data. Remaining for a focused pass:
-   collapsing the `lineSelections` WeakMap state into real selections for
-   visual line mode, and the file split (`editor_text.ts` pure functions /
-   `editor_dom.ts` block model / `editor_commands.ts`). No behavior change.
-5. **Optional Jira hardening:** route `deleteSelection` page-first (synthetic
-   Backspace after a yield, like `o`/`O`'s Enter) with `execCommand` fallback.
-   Only worth doing if the residual flakiness persists after step 1 reduces the
-   selection churn. Guard: `dd`/`D`/`visual_delete` suites + manual Jira pass.
+   mode-transition if/else chain became data. The file split
+   (`editor_text.ts` pure functions / `editor_dom.ts` block model /
+   `editor_commands.ts`) remains. **Reconsidered: keep `lineSelections`.**
+   Collapsing visual line mode into real selections requires mapping
+   boundary positions back to leaf-block indices, which is exactly the
+   off-by-one tangle the WeakMap exists to avoid; the state is mode-local,
+   render-free and cannot desync while unmapped keys are blocked. Not
+   worth the complexity.
+5. **Optional Jira hardening:** **Landed** (the residual flakiness
+   persisted after the perf work). `delete_line`, `delete_to_line_end` and
+   `visual_delete` route rich deletions page-first through
+   `deleteRichSelection`: apply the range, yield one page turn, dispatch a
+   synthetic Backspace so a page editor that handles it (Jira/ProseMirror's
+   `deleteSelection`) applies the edit through its own model; restore the
+   range and use `execCommand` when nobody takes responsibility. Delegated
+   deletions leave the caret to the page; the native fallback keeps the
+   explicit caret placement. Validated against real ProseMirror: every
+   dd/D case is accepted by PM's model and survives re-render. Remaining
+   flakiness report: linewise `p`/`P` in Jira — needs a concrete symptom
+   (lost text? wrong line? caret position?) before redesigning the
+   Enter-based paste path.
 
 ## 7. Risks and open questions
 
