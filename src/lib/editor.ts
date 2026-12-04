@@ -1167,7 +1167,7 @@ export function delete_under_caret(e: HTMLElement): boolean {
     })
 }
 
-export function delete_to_line_end(e: HTMLElement): boolean {
+export function delete_to_line_end(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
@@ -1179,7 +1179,8 @@ export function delete_to_line_end(e: HTMLElement): boolean {
         const [node, offset] = blockPointToDom(model.block, lineEnd)
         if (!node || !e.contains(node)) return false
         selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
-        return e.ownerDocument.execCommand("insertText", false, "")
+        return deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("insertText", false, ""))
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
@@ -1197,7 +1198,7 @@ function lineUnit(block: HTMLElement): HTMLElement {
     return item && item !== block ? item : block
 }
 
-export function delete_line(e: HTMLElement): boolean {
+export function delete_line(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
@@ -1227,24 +1228,28 @@ export function delete_line(e: HTMLElement): boolean {
         }
         selection.removeAllRanges()
         selection.addRange(range)
-        if (!e.ownerDocument.execCommand("delete")) return false
-        const remaining = editorBlocks(e)
-        const following = next && next.isConnected
-            ? remaining.find(candidate => candidate === next || next.contains(candidate)) || next
-            : null
-        const preceding = previous && previous.isConnected
-            ? remaining.find(candidate => candidate === previous || previous.contains(candidate)) || previous
-            : null
-        if (following) {
-            const [node, offset] = blockBoundary(following, false)
-            selection.setBaseAndExtent(node, offset, node, offset)
-        } else if (preceding) {
-            const [node, offset] = blockBoundary(preceding, false)
-            selection.setBaseAndExtent(node, offset, node, offset)
-        } else {
-            selection.setBaseAndExtent(e, 0, e, 0)
-        }
-        return true
+        return deleteRichSelection(e, () => {
+            if (!e.ownerDocument.execCommand("delete")) return false
+            // A page that takes the Backspace places its own caret; place
+            // one only after the native fallback.
+            const remaining = editorBlocks(e)
+            const following = next && next.isConnected
+                ? remaining.find(candidate => candidate === next || next.contains(candidate)) || next
+                : null
+            const preceding = previous && previous.isConnected
+                ? remaining.find(candidate => candidate === previous || previous.contains(candidate)) || previous
+                : null
+            if (following) {
+                const [node, offset] = blockBoundary(following, false)
+                selection.setBaseAndExtent(node, offset, node, offset)
+            } else if (preceding) {
+                const [node, offset] = blockBoundary(preceding, false)
+                selection.setBaseAndExtent(node, offset, node, offset)
+            } else {
+                selection.setBaseAndExtent(e, 0, e, 0)
+            }
+            return true
+        })
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLTextAreaElement) || input.selectionStart === null) return false
@@ -1747,13 +1752,14 @@ export const visual_forward_word = (e: HTMLElement) => visualWord(e, "forward")
 export const visual_backward_word = (e: HTMLElement) => visualWord(e, "backward")
 
 /** Delete the current editor visual selection without rewriting surrounding markup. */
-export function visual_delete(e: HTMLElement): boolean {
+export function visual_delete(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode || selection.isCollapsed ||
             !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
-        return e.ownerDocument.execCommand("insertText", false, "")
+        return deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("insertText", false, ""))
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
@@ -1782,7 +1788,7 @@ export function visual_yank(e: HTMLElement): string | null {
 export const visual_change = visual_delete
 
 /** Keep the selected rich-text block in place so replacement text stays in it. */
-export function visual_line_change(e: HTMLElement): boolean {
+export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
     if (!e.isContentEditable) return visual_delete(e)
     const state = lineSelections.get(e)
@@ -2001,6 +2007,38 @@ function dispatchSyntheticKey(e: HTMLElement, key: string): boolean {
     // A canceling handler, such as Jira's editor, has taken responsibility for
     // the edit. Otherwise the page ignored it and the native path remains.
     return !target.dispatchEvent(event)
+}
+
+/**
+ * Delete a rich-editor selection that the caller has just applied. Pages
+ * such as Jira keep their own selection state, updated from selectionchange,
+ * and rebase raw DOM deletions flakily; yield one page turn and give them
+ * a Backspace so their own handler can delete through their model, as open
+ * lines do with Enter. Falls back to the native command when nobody takes
+ * responsibility. Returns whether a deletion happened or was delegated.
+ */
+function deleteRichSelection(
+    e: HTMLElement,
+    native: () => boolean,
+): Promise<boolean> {
+    return (async () => {
+        const selection = e.ownerDocument.getSelection()
+        const range = selection?.rangeCount
+            ? selection.getRangeAt(0).cloneRange()
+            : null
+        const html = e.innerHTML
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        const consumed = dispatchSyntheticKey(e, "Backspace")
+        if (consumed || e.innerHTML !== html) return true
+        // Nobody took it: re-apply the range (the page may have reacted to
+        // the selection change) and delete natively.
+        if (range && selection)
+            selection.setBaseAndExtent(
+                range.startContainer, range.startOffset,
+                range.endContainer, range.endOffset,
+            )
+        return native()
+    })()
 }
 
 function blockBoundary(block: HTMLElement, after: boolean): [Node, number] {
