@@ -689,47 +689,6 @@ function selectionOffsetAt(e: HTMLElement, node: Node, offset: number): number {
     return start ?? 0
 }
 
-function topLevelBlockOffset(e: HTMLElement, block: HTMLElement, after: boolean): number {
-    if (block === e)
-        return after ? (getContentEditableValues(e)[0]?.length ?? 0) : 0
-    const [node, offset] = blockBoundary(block, after)
-    return selectionOffsetAt(e, node, offset)
-}
-
-function currentTopLevelIndex(e: HTMLElement, blocks: HTMLElement[]): number {
-    const selection = e.ownerDocument.getSelection()
-    if (!selection?.focusNode) return 0
-    const node = selection.focusNode === e
-        ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
-        : selection.focusNode
-    const index = blocks.findIndex(block => block === node || block.contains(node))
-    return index < 0 ? 0 : index
-}
-
-function contentEditableParagraphTarget(
-    e: HTMLElement,
-    text: string,
-    caret: number,
-    direction: "forward" | "backward",
-): number {
-    const blocks = topLevelBlocks(e)
-    const index = currentTopLevelIndex(e, blocks)
-    const starts = blocks.map(block => topLevelBlockOffset(e, block, false))
-    const currentStart = starts[index] ?? 0
-    if (direction === "forward") return starts[index + 1] ?? text.length
-    if (caret > currentStart) return currentStart
-    return starts[index - 1] ?? 0
-}
-
-function blockHalfPageTarget(e: HTMLElement, text: string, delta: number): number {
-    const blocks = topLevelBlocks(e)
-    const index = currentTopLevelIndex(e, blocks)
-    const target = index + delta
-    if (target < 0) return 0
-    if (target >= blocks.length) return text.length
-    return topLevelBlockOffset(e, blocks[target], false)
-}
-
 function bracketTarget(text: string, caret: number): number | null {
     const [, lineEnd] = lineBounds(text, caret)
     let index = -1
@@ -769,7 +728,6 @@ function bracketTarget(text: string, caret: number): number | null {
 }
 
 function motionTarget(
-    e: HTMLElement,
     text: string,
     caret: number,
     motion: VimMotion | string,
@@ -795,25 +753,17 @@ function motionTarget(
         case "matching_bracket":
             return bracketTarget(text, caret)
         case "previous_paragraph":
-            return e.isContentEditable
-                ? contentEditableParagraphTarget(e, text, caret, "backward")
-                : textParagraphTarget(text, caret, "backward")
+            return textParagraphTarget(text, caret, "backward")
         case "next_paragraph":
-            return e.isContentEditable
-                ? contentEditableParagraphTarget(e, text, caret, "forward")
-                : textParagraphTarget(text, caret, "forward")
+            return textParagraphTarget(text, caret, "forward")
         case "document_start":
             return 0
         case "document_end":
             return text.length
         case "half_page_up":
-            return e.isContentEditable
-                ? blockHalfPageTarget(e, text, -10)
-                : lineMoveTarget(text, caret, -10)
+            return lineMoveTarget(text, caret, -10)
         case "half_page_down":
-            return e.isContentEditable
-                ? blockHalfPageTarget(e, text, 10)
-                : lineMoveTarget(text, caret, 10)
+            return lineMoveTarget(text, caret, 10)
         default:
             return null
     }
@@ -885,6 +835,10 @@ const blockLocalMotions = new Set([
     "big_word_end",
     "backward_word_end",
     "backward_big_word_end",
+    "previous_paragraph",
+    "next_paragraph",
+    "half_page_up",
+    "half_page_down",
     "document_start",
     "document_end",
 ])
@@ -1032,6 +986,51 @@ function blockBackwardWordEndTarget(
     return null
 }
 
+/** Vim { and }: start of this or the neighbouring top-level block. */
+function blockParagraphTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    direction: "forward" | "backward",
+): BlockPoint | null {
+    const blocks = topLevelBlocks(e)
+    const index = blocks.findIndex(block =>
+        block === model.block || block.contains(model.block))
+    if (index < 0) return null
+    if (direction === "forward") {
+        const next = blocks[index + 1]
+        if (next) return { block: next, offset: 0 }
+        const last = blocks[blocks.length - 1]
+        return { block: last, offset: buildBlockText(last).text.length }
+    }
+    // Already at the start of this block: the previous block's start instead.
+    const current = buildBlockText(blocks[index], {
+        node: model.focusNode,
+        offset: model.focusOffset,
+    })
+    if (current.caretTextOffset > 0) return { block: blocks[index], offset: 0 }
+    const previous = blocks[index - 1]
+    return previous ? { block: previous, offset: 0 } : { block: blocks[0], offset: 0 }
+}
+
+/** Vim C-u and C-d: ten top-level blocks up or down. */
+function blockHalfPagePoint(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    delta: number,
+): BlockPoint | null {
+    const blocks = topLevelBlocks(e)
+    const index = blocks.findIndex(block =>
+        block === model.block || block.contains(model.block))
+    if (index < 0) return null
+    const target = index + delta
+    if (target < 0) return { block: blocks[0], offset: 0 }
+    if (target >= blocks.length) {
+        const last = blocks[blocks.length - 1]
+        return { block: last, offset: buildBlockText(last).text.length }
+    }
+    return { block: blocks[target], offset: 0 }
+}
+
 /** Block-local target for a motion of the block-local family. */
 function blockMotionTarget(
     e: HTMLElement,
@@ -1053,6 +1052,14 @@ function blockMotionTarget(
         case "backward_word_end":
         case "backward_big_word_end":
             return blockBackwardWordEndTarget(e, model, motion === "backward_big_word_end")
+        case "previous_paragraph":
+            return blockParagraphTarget(e, model, "backward")
+        case "next_paragraph":
+            return blockParagraphTarget(e, model, "forward")
+        case "half_page_up":
+            return blockHalfPagePoint(e, model, -10)
+        case "half_page_down":
+            return blockHalfPagePoint(e, model, 10)
         case "document_start":
             return { block: editorBlocks(e)[0], offset: 0 }
         case "document_end": {
@@ -1092,7 +1099,7 @@ export function vim_motion(e: HTMLElement, motion?: string): boolean {
         const [text] = getContentEditableValues(e)
         if (text === null) return false
         const caret = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
-        const target = motionTarget(e, text, caret, motion)
+        const target = motionTarget(text, caret, motion)
         if (target === null || target === caret) return false
         return setContentEditableOffsets(e, target, target)
     }
@@ -1100,7 +1107,7 @@ export function vim_motion(e: HTMLElement, motion?: string): boolean {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
-        const target = motionTarget(e, input.value, caret, motion)
+        const target = motionTarget(input.value, caret, motion)
         if (target === null || target === caret) return false
         input.setSelectionRange(target, target)
         return true
@@ -1132,7 +1139,7 @@ export function visual_motion(e: HTMLElement, motion?: string): boolean {
         if (text === null) return false
         const anchor = selectionOffsetAt(e, selection.anchorNode, selection.anchorOffset)
         const focus = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
-        const target = motionTarget(e, text, focus, motion)
+        const target = motionTarget(text, focus, motion)
         if (target === null || target === focus) return false
         return setContentEditableSelection(e, anchor, target)
     }
@@ -1141,7 +1148,7 @@ export function visual_motion(e: HTMLElement, motion?: string): boolean {
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart
         const focus = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
-        const target = motionTarget(e, input.value, focus, motion)
+        const target = motionTarget(input.value, focus, motion)
         if (target === null || target === focus) return false
         input.setSelectionRange(Math.min(anchor, target), Math.max(anchor, target),
             target < anchor ? "backward" : "forward")
