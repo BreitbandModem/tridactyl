@@ -849,10 +849,244 @@ function setContentEditableSelection(
     return setContentEditableOffsets(e, anchorOffset, focusOffset)
 }
 
+/**
+ * Block-local caret model. Line, word-end and document motions work on the
+ * raw text of the caret's block: one TreeWalker pass, O(block), without the
+ * whole-document selection renders the global offset machinery needs.
+ * Raw means: whitespace is not collapsed, hard breaks are newlines, a
+ * trailing <br> and editor placeholder text (see isPlaceholderText) are
+ * invisible, like their rendering.
+ */
+interface BlockSegment {
+    node: Node
+    start: number
+    length: number
+    isBr: boolean
+}
+
+interface BlockCaretModel {
+    block: HTMLElement
+    text: string
+    textOffset: number
+    focusNode: Node
+    focusOffset: number
+}
+
+interface BlockPoint {
+    block: HTMLElement
+    offset: number
+}
+
+const blockLocalMotions = new Set([
+    "line_start",
+    "line_first_nonblank",
+    "line_end",
+    "word_end",
+    "big_word_end",
+    "backward_word_end",
+    "backward_big_word_end",
+    "document_start",
+    "document_end",
+])
+
+function buildBlockText(
+    block: HTMLElement,
+    caret?: { node: Node; offset: number },
+): { text: string; segments: BlockSegment[]; caretTextOffset: number } {
+    const segments: BlockSegment[] = []
+    let caretTextOffset = -1
+    let length = 0
+    const walk = (node: Node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            const text = node as Text
+            if (isPlaceholderText(text)) {
+                if (caret && node === caret.node) caretTextOffset = length
+                return
+            }
+            if (caret && node === caret.node)
+                caretTextOffset = length + Math.min(caret.offset, text.length)
+            segments.push({ node, start: length, length: text.length, isBr: false })
+            length += text.length
+            return
+        }
+        if (node.nodeType === Node.ELEMENT_NODE) {
+            const element = node as Element
+            if (element.nodeName === "BR") {
+                if (caret && node === caret.node) caretTextOffset = length
+                segments.push({ node, start: length, length: 1, isBr: true })
+                length += 1
+                return
+            }
+            const children = element.childNodes
+            for (let i = 0; i < children.length; i++) {
+                if (caret && node === caret.node && i === caret.offset)
+                    caretTextOffset = length
+                walk(children[i])
+            }
+            if (caret && node === caret.node && caret.offset === children.length)
+                caretTextOffset = length
+        }
+    }
+    walk(block)
+    // A single trailing <br> renders no line of its own.
+    if (segments.length && segments[segments.length - 1].isBr) {
+        segments.pop()
+        length -= 1
+    }
+    if (caretTextOffset > length) caretTextOffset = length
+    let text = ""
+    for (const segment of segments)
+        text += segment.isBr ? "\n" : (segment.node as Text).textContent
+    return { text, segments, caretTextOffset }
+}
+
+/** The caret as its block, that block's raw text and the offset within it. */
+function blockCaret(e: HTMLElement): BlockCaretModel | null {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+    const node = selection.focusNode === e
+        ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
+        : selection.focusNode
+    const block = editorBlocks(e).find(candidate =>
+        candidate === node || candidate.contains(node))
+    if (!block) return null
+    const model = buildBlockText(block, {
+        node: selection.focusNode,
+        offset: selection.focusOffset,
+    })
+    if (model.caretTextOffset < 0) return null
+    return {
+        block,
+        text: model.text,
+        textOffset: model.caretTextOffset,
+        focusNode: selection.focusNode,
+        focusOffset: selection.focusOffset,
+    }
+}
+
+/** DOM position for an offset in a block's raw text. */
+function blockPointToDom(block: HTMLElement, offset: number): [Node, number] {
+    const { text, segments } = buildBlockText(block)
+    if (offset <= 0) {
+        const first = segments[0]
+        return first && !first.isBr ? [first.node, 0] : blockBoundary(block, false)
+    }
+    if (offset >= text.length) {
+        const last = segments[segments.length - 1]
+        if (last && !last.isBr) return [last.node, last.length]
+        return blockBoundary(block, true)
+    }
+    for (const segment of segments) {
+        if (offset < segment.start + segment.length) {
+            if (segment.isBr) {
+                const parent = segment.node.parentNode
+                return [parent, Array.prototype.indexOf.call(parent.childNodes, segment.node)]
+            }
+            return [segment.node, offset - segment.start]
+        }
+    }
+    return blockBoundary(block, true)
+}
+
+/** Vim e/E: end of the next word, crossing blocks when this one runs out. */
+function blockWordEndTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    big: boolean,
+): BlockPoint | null {
+    const blocks = editorBlocks(e)
+    let index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    let text = model.text
+    let caret = model.textOffset
+    while (index < blocks.length) {
+        const target = wordEndTarget(text, caret, big)
+        if (target !== caret) return { block: blocks[index], offset: target }
+        index++
+        if (index >= blocks.length) break
+        text = buildBlockText(blocks[index]).text
+        caret = 0
+    }
+    return null
+}
+
+/** Vim ge/gE: end of the previous word, crossing blocks backward. */
+function blockBackwardWordEndTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    big: boolean,
+): BlockPoint | null {
+    const blocks = editorBlocks(e)
+    let index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    let text = model.text
+    let caret = model.textOffset
+    while (index >= 0) {
+        const target = backwardWordEndTarget(text, caret, big)
+        if (target !== caret) return { block: blocks[index], offset: target }
+        index--
+        if (index < 0) break
+        text = buildBlockText(blocks[index]).text
+        caret = text.length
+    }
+    return null
+}
+
+/** Block-local target for a motion of the block-local family. */
+function blockMotionTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    motion: string,
+): BlockPoint | null {
+    switch (motion) {
+        case "line_start":
+            return { block: model.block, offset: lineBounds(model.text, model.textOffset)[0] }
+        case "line_first_nonblank": {
+            const [start, end] = lineBounds(model.text, model.textOffset)
+            return { block: model.block, offset: firstNonBlank(model.text, start, end) }
+        }
+        case "line_end":
+            return { block: model.block, offset: lineBounds(model.text, model.textOffset)[1] }
+        case "word_end":
+        case "big_word_end":
+            return blockWordEndTarget(e, model, motion === "big_word_end")
+        case "backward_word_end":
+        case "backward_big_word_end":
+            return blockBackwardWordEndTarget(e, model, motion === "backward_big_word_end")
+        case "document_start":
+            return { block: editorBlocks(e)[0], offset: 0 }
+        case "document_end": {
+            const blocks = editorBlocks(e)
+            const last = blocks[blocks.length - 1]
+            return { block: last, offset: buildBlockText(last).text.length }
+        }
+        default:
+            return null
+    }
+}
+
+/** Place the collapsed caret at a block-local point. */
+function setBlockCaret(e: HTMLElement, point: BlockPoint): boolean {
+    const [node, offset] = blockPointToDom(point.block, point.offset)
+    if (!node || !e.contains(node)) return false
+    const selection = e.ownerDocument.getSelection()
+    selection.setBaseAndExtent(node, offset, node, offset)
+    return true
+}
+
 /** Move the caret to a Vim motion target in input mode. */
 export function vim_motion(e: HTMLElement, motion?: string): boolean {
     if (!e || !motion || !vimMotions.has(motion)) return false
     if (e.isContentEditable) {
+        if (blockLocalMotions.has(motion)) {
+            const model = blockCaret(e)
+            if (!model) return false
+            const point = blockMotionTarget(e, model, motion)
+            if (point === null ||
+                (point.block === model.block && point.offset === model.textOffset))
+                return false
+            return setBlockCaret(e, point)
+        }
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
         const [text] = getContentEditableValues(e)
@@ -880,6 +1114,20 @@ export function visual_motion(e: HTMLElement, motion?: string): boolean {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode ||
             !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
+        if (blockLocalMotions.has(motion)) {
+            const { anchorNode, anchorOffset } = selection
+            const model = blockCaret(e)
+            if (!model) return false
+            const point = blockMotionTarget(e, model, motion)
+            if (point === null ||
+                (point.block === model.block && point.offset === model.textOffset))
+                return false
+            const [focusNode, focusOffset] = blockPointToDom(point.block, point.offset)
+            if (!focusNode || !e.contains(focusNode)) return false
+            // The anchor endpoint stays where it is; only the focus moves.
+            selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+            return true
+        }
         const [text] = getContentEditableValues(e)
         if (text === null) return false
         const anchor = selectionOffsetAt(e, selection.anchorNode, selection.anchorOffset)
@@ -906,10 +1154,10 @@ export function delete_under_caret(e: HTMLElement): boolean {
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const [text] = getContentEditableValues(e)
-        if (text === null) return false
-        const caret = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
-        if (caret >= visibleLineEnd(text, caret)) return false
+        const model = blockCaret(e)
+        if (!model) return false
+        const [, lineEnd] = lineBounds(model.text, model.textOffset)
+        if (model.textOffset >= lineEnd) return false
         selection.collapse(selection.focusNode, selection.focusOffset)
         selection.modify("extend", "forward", "character")
         if (selection.isCollapsed) return false
@@ -936,13 +1184,14 @@ export function delete_to_line_end(e: HTMLElement): boolean {
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const [text] = getContentEditableValues(e)
-        if (text === null) return false
-        const caret = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
-        const target = motionTarget(e, text, caret, "line_end")
-        if (target === null || caret >= target) return false
-        return setContentEditableOffsets(e, caret, target) &&
-            e.ownerDocument.execCommand("insertText", false, "")
+        const model = blockCaret(e)
+        if (!model) return false
+        const [, lineEnd] = lineBounds(model.text, model.textOffset)
+        if (model.textOffset >= lineEnd) return false
+        const [node, offset] = blockPointToDom(model.block, lineEnd)
+        if (!node || !e.contains(node)) return false
+        selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
+        return e.ownerDocument.execCommand("insertText", false, "")
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
@@ -1644,19 +1893,10 @@ function yankWholeLine(e: HTMLElement): string | null {
 export function yank_to_line_end(e: HTMLElement): string | null {
     if (!e) return null
     if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
-        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
-        const node = focusNode === e
-            ? e.childNodes[focusOffset] || e.childNodes[focusOffset - 1]
-            : focusNode
-        const block = editorBlocks(e).find(block => block === node || block.contains(node))
-        if (!block) return null
-        selection.setBaseAndExtent(focusNode, focusOffset, block, block.childNodes.length)
-        let text = selection.toString()
-        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-        while (text.endsWith(placeholderChar)) text = text.slice(0, -1)
-        return text || null
+        const model = blockCaret(e)
+        if (!model) return null
+        const [, lineEnd] = lineBounds(model.text, model.textOffset)
+        return model.text.slice(model.textOffset, lineEnd) || null
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
