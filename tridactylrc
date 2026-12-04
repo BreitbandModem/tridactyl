@@ -50,13 +50,12 @@ bind --mode=input x text.delete_under_caret
 bind --mode=input D text.delete_to_line_end
 bind --mode=input o text.open_below
 bind --mode=input O text.open_above
-# Limitation: O/P on the very first line have no previous line to split, so
-# Jira may leave the caret on the original line there. All later lines use the
-# previous-line Enter strategy.
 # Rich-text o/O and linewise p/P first give the page's editor its own Enter, so
-# editors such as Jira can open list items and headings. If the page ignores it,
-# native paragraph splitting is limited to direct blocks. Multi-line linewise
-# paste opens one page line per copied line.
+# editors such as Jira can open list items and headings. Pasting above the
+# first line of a context (first list item, first block) moves into the empty
+# line the page's Enter opens, so the paste lands there. If the page ignores
+# the Enter, native paragraph splitting is limited to direct blocks.
+# Multi-line linewise paste opens one page line per copied line.
 
 # v selects characters; V selects complete logical lines/paragraphs.
 # Their default maps include motions, o, text objects, d/c and visual y.

@@ -45,6 +45,7 @@ import {
 import {
     blockBoundary,
     blockCaret,
+    blockIsEmpty,
     blockMotionTarget,
     blockPointToDom,
     blockWordStartTarget,
@@ -61,6 +62,7 @@ import {
     previousLineBlock,
     setBlockCaret,
     unitContentEnd,
+    unitIsEmpty,
 } from "@src/lib/editor_dom"
 
 /**
@@ -731,6 +733,41 @@ export function delete_line(e: HTMLElement): boolean | Promise<boolean> {
     })
 }
 
+/** cc: empty the caret's line for replacement, keeping its block in place
+ * so the replacement text stays in it. */
+export function change_line(e: HTMLElement): boolean {
+    if (!e) return false
+    if (!e.isContentEditable) {
+        return applyToElem(e, input => {
+            if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+            if (input.selectionStart === null) return false
+            const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+            const start = input.value.lastIndexOf("\n", caret - 1) + 1
+            const newline = input.value.indexOf("\n", caret)
+            const end = newline < 0 ? input.value.length : newline
+            if (start === end) {
+                input.setSelectionRange(start, start)
+                return true
+            }
+            input.setSelectionRange(start, end)
+            return input.ownerDocument.execCommand("insertText", false, "")
+        })
+    }
+    const selection = e.ownerDocument.getSelection()
+    const block = caretBlock(e)
+    if (!block || !selection?.focusNode || !e.contains(selection.focusNode)) return false
+    if (blockIsEmpty(block)) {
+        // Nothing to empty: place the caret and let insert mode take over.
+        const [node, offset] = blockBoundary(block, false)
+        selection.setBaseAndExtent(node, offset, node, offset)
+        return true
+    }
+    // The edit visual line change makes: selecting the whole block and
+    // inserting nothing empties it through the page's own editor.
+    selection.selectAllChildren(block)
+    return e.ownerDocument.execCommand("insertText", false, "")
+}
+
 function visualMove(e: HTMLElement, direction: "forward" | "backward", unit: "character" | "line"): boolean {
     if (!e) return false
     if (e.isContentEditable) {
@@ -1215,7 +1252,12 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
     if (motion === "line") {
         if (operator === "y") {
             const text = yankWholeLine(e)
-            if (text === null) return null
+            if (text === null) {
+                // The yank failed: consume the pending operator, as Vim
+                // cancels an operator whose motion fails.
+                editorOperators.delete(e)
+                return null
+            }
             editorOperators.delete(e)
             return { operator: "y", text, linewise: true }
         }
@@ -1223,6 +1265,13 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
             editorOperators.delete(e)
             return delete_line(e) ? "d" : null
         }
+        if (operator === "c") {
+            editorOperators.delete(e)
+            // cc empties the line for replacement; the proxy switches to
+            // insert mode on the "c" result once the edit is done.
+            return change_line(e) ? "c" : null
+        }
+        editorOperators.delete(e)
         return null
     }
     const selection = e.isContentEditable ? e.ownerDocument.getSelection() : null
@@ -1235,18 +1284,27 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
         : motion ? operatorMotions[motion]?.(e) ??
             (vimMotions.has(motion) ? visual_motion(e, motion) : false)
         : false
-    if (!selected) return null
+    if (!selected) {
+        editorOperators.delete(e)
+        return null
+    }
     if (operator === "y") {
         const text = visual_yank(e)
         if (selection && originalNode)
             selection.setBaseAndExtent(originalNode, originalOffset, originalNode, originalOffset)
         else if (originalPosition !== null)
             applyToElem(e, input => input.setSelectionRange(originalPosition, originalPosition))
-        if (text === null) return null
+        if (text === null) {
+            editorOperators.delete(e)
+            return null
+        }
         editorOperators.delete(e)
         return { operator: "y", text, linewise: false }
     }
-    if (!visual_delete(e)) return null
+    if (!visual_delete(e)) {
+        editorOperators.delete(e)
+        return null
+    }
     editorOperators.delete(e)
     return operator
 }
@@ -1283,9 +1341,8 @@ function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
             // Pages such as Jira keep their own editor caret and update it from
             // selectionchange events, not directly from the DOM selection.
             // Move inside text, yield one page turn, then give them the key.
-            // For O/P, enter at the end of the line above: native Enter then
-            // leaves the page's caret in the new line without needing a
-            // synthetic ArrowUp.
+            // For O/P with a line above, enter at the end of that line: the
+            // page's caret then lands in the new line by itself.
             const target = previous || block
             const [boundaryNode, boundaryOffset] =
                 blockBoundary(target, previous ? true : !before)
@@ -1295,23 +1352,50 @@ function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
                 selection.setBaseAndExtent(...original)
                 return false
             }
+            const oldBlock = block.previousElementSibling
+            const oldUnit = lineUnit(block).previousElementSibling
             const html = e.innerHTML
             const cancelled = dispatchSyntheticKey(e, "Enter")
             if (!cancelled) await new Promise<void>(resolve => setTimeout(resolve, 0))
             if (cancelled || e.innerHTML !== html) {
                 if (before && !previous) {
-                    // There is no preceding line to split, so Enter at the
-                    // start leaves the caret here. Wait for the page to commit
-                    // the Enter caret before asking it to move up.
+                    // No line above to split: the page split at the caret
+                    // instead, pushing the text down into a new block and
+                    // leaving the caret with it, as ProseMirror does. The
+                    // opened line is the empty block or unit directly above
+                    // the caret's: move into it. Dispatching ArrowUp moved
+                    // nothing, because no editor acts on an arrow key that
+                    // the browser itself did not move the caret for.
                     await new Promise<void>(resolve => setTimeout(resolve, 0))
-                    const focus = selection.focusNode
-                    const caretBlock = focus
-                        ? editorBlocks(e).find(candidate =>
-                            candidate === focus || candidate.contains(focus))
-                        : null
-                    if (caretBlock?.textContent.trim()) {
-                        dispatchSyntheticKey(e, "ArrowUp")
-                        // Let the page commit the ArrowUp caret before a
+                    const focus = caretBlock(e)
+                    const settled = focus ? blockIsEmpty(focus) : false
+                    let opened: HTMLElement | null = null
+                    if (!settled && focus) {
+                        for (const candidate of [
+                            focus.previousElementSibling,
+                            lineUnit(focus).previousElementSibling,
+                        ]) {
+                            if (candidate instanceof HTMLElement &&
+                                candidate !== oldBlock && candidate !== oldUnit &&
+                                unitIsEmpty(candidate)) {
+                                opened = candidate
+                                break
+                            }
+                        }
+                    }
+                    if (!settled && !opened) {
+                        // The page's split has a shape we do not recognize.
+                        // Restore the selection and decline rather than
+                        // paste into the middle of a line. Any line the page
+                        // opened is its own Enter result.
+                        selection.setBaseAndExtent(...original)
+                        return false
+                    }
+                    if (opened) {
+                        const [node, offset] =
+                            blockBoundary(firstEditorBlock(opened), false)
+                        selection.setBaseAndExtent(node, offset, node, offset)
+                        // Let the page read the new selection before a
                         // caller inserts the pasted text.
                         await new Promise<void>(resolve => setTimeout(resolve, 0))
                     }

@@ -254,10 +254,36 @@ Each step is independently shippable and leaves the local suite green.
    range and use `execCommand` when nobody takes responsibility. Delegated
    deletions leave the caret to the page; the native fallback keeps the
    explicit caret placement. Validated against real ProseMirror: every
-   dd/D case is accepted by PM's model and survives re-render. Remaining
-   flakiness report: linewise `p`/`P` in Jira — needs a concrete symptom
-   (lost text? wrong line? caret position?) before redesigning the
-   Enter-based paste path.
+   dd/D case is accepted by PM's model and survives re-render.
+6. **Linewise `P` above the first line of a context: landed.** The concrete
+   Jira symptom (yy at the start of the first list item, `P`) reproduced
+   deterministically against real ProseMirror: the page's Enter at a line
+   start opens an empty unit above but leaves the caret with the pushed
+   down text, and the old recovery — dispatching a synthetic ArrowUp —
+   moved nothing, because no editor acts on an arrow key the browser did
+   not itself move the caret for. The paste then landed at the start of
+   the original line. `openLine` now moves into the empty block or unit
+   the page opened (verified new and empty against a pre-Enter snapshot)
+   and declines when the split has an unrecognized shape; the same fix
+   covers the former first-line `O` limitation. The open-lines e2e
+   fixture no longer handles synthetic ArrowUp, which no real editor
+   honors — it previously passed only because the fixture cooperated.
+7. **Mode stranding: landed.** A follow-up Jira report (stuck "in insert
+   mode", every key blocked until Escape) had two roots. (a) Editor mode
+   exits were gated on command success: a transiently failed `yy` or a
+   declined visual delete left the user in `editoroperator` /
+   `editorvisualline`, where every unmapped key is blocked. Exits now
+   fire when the finishing command runs, succeeded or not; entries stay
+   success-gated, and a failed `operator_apply` consumes the pending
+   operator, as Vim cancels an operator whose motion fails.
+   `visual_line_delete` was missing from the transition table entirely,
+   so `Vd` stranded even on success. (b) `cc` was never wired: `c` was
+   absent from the operator maps, so the second `c` was unmapped and
+   nothing could ever exit the mode — the reliable repro. `cc` is now
+   implemented as `Vc`'s edit (empty the caret's block, keep the block so
+   the replacement stays in it, skip the deletion when the block is
+   already empty so editor placeholders survive) and switches to insert
+   mode synchronously after the edit.
 
 ## 7. Risks and open questions
 
