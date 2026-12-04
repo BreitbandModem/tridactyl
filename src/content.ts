@@ -548,7 +548,7 @@ function selectionChanged(event: Event) {
         return
     }
     // TODO: make use of submodeconfigs (excmds.setmode)
-    if (["ex", "ignore", "hint", "visual"].includes(contentState.mode)) {
+    if (["ex", "ignore", "hint", "visual", "editorvisual", "editorvisualline", "editoroperator"].includes(contentState.mode)) {
         return
     }
     if (config.get("visualenterauto") == "false") return
