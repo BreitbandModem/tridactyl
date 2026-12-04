@@ -22,8 +22,6 @@
 
 import {
     applyToElem,
-    getContentEditableValues,
-    setContentEditableValues,
     wrap_input,
     needs_text,
     getWordBoundaries,
@@ -674,21 +672,6 @@ function topLevelBlocks(e: HTMLElement): HTMLElement[] {
     return blocks.length ? blocks : [e]
 }
 
-function selectionOffsetAt(e: HTMLElement, node: Node, offset: number): number {
-    const selection = e.ownerDocument.getSelection()
-    const anchorNode = selection.anchorNode
-    const anchorOffset = selection.anchorOffset
-    const focusNode = selection.focusNode
-    const focusOffset = selection.focusOffset
-    selection.setBaseAndExtent(node, offset, node, offset)
-    const [, start] = getContentEditableValues(e)
-    if (anchorNode && focusNode)
-        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-    else
-        selection.setBaseAndExtent(e, 0, e, 0)
-    return start ?? 0
-}
-
 function bracketTarget(text: string, caret: number): number | null {
     const [, lineEnd] = lineBounds(text, caret)
     let index = -1
@@ -769,36 +752,6 @@ function motionTarget(
     }
 }
 
-function contentEditablePoint(e: HTMLElement, offset: number): [Node, number] {
-    if (offset <= 0) return blockBoundary(editorBlocks(e)[0], false)
-    const [text] = getContentEditableValues(e)
-    if (text === null || offset >= text.length) {
-        const blocks = editorBlocks(e)
-        return blockBoundary(blocks[blocks.length - 1], true)
-    }
-    setContentEditableValues(e, null, offset, offset)
-    const selection = e.ownerDocument.getSelection()
-    return [selection.focusNode, selection.focusOffset]
-}
-
-function setContentEditableOffsets(e: HTMLElement, start: number, end: number): boolean {
-    const selection = e.ownerDocument.getSelection()
-    if (!selection) return false
-    const [startNode, startOffset] = contentEditablePoint(e, start)
-    const [endNode, endOffset] = contentEditablePoint(e, end)
-    if (!startNode || !endNode) return false
-    selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
-    return true
-}
-
-function setContentEditableSelection(
-    e: HTMLElement,
-    anchorOffset: number,
-    focusOffset: number,
-): boolean {
-    return setContentEditableOffsets(e, anchorOffset, focusOffset)
-}
-
 /**
  * Block-local caret model. Line, word-end and document motions work on the
  * raw text of the caret's block: one TreeWalker pass, O(block), without the
@@ -826,23 +779,6 @@ interface BlockPoint {
     block: HTMLElement
     offset: number
 }
-
-const blockLocalMotions = new Set([
-    "line_start",
-    "line_first_nonblank",
-    "line_end",
-    "word_end",
-    "big_word_end",
-    "backward_word_end",
-    "backward_big_word_end",
-    "previous_paragraph",
-    "next_paragraph",
-    "half_page_up",
-    "half_page_down",
-    "matching_bracket",
-    "document_start",
-    "document_end",
-])
 
 function buildBlockText(
     block: HTMLElement,
@@ -1149,23 +1085,13 @@ function globalPointToDom(
 export function vim_motion(e: HTMLElement, motion?: string): boolean {
     if (!e || !motion || !vimMotions.has(motion)) return false
     if (e.isContentEditable) {
-        if (blockLocalMotions.has(motion)) {
-            const model = blockCaret(e)
-            if (!model) return false
-            const point = blockMotionTarget(e, model, motion)
-            if (point === null ||
-                (point.block === model.block && point.offset === model.textOffset))
-                return false
-            return setBlockCaret(e, point)
-        }
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const [text] = getContentEditableValues(e)
-        if (text === null) return false
-        const caret = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
-        const target = motionTarget(text, caret, motion)
-        if (target === null || target === caret) return false
-        return setContentEditableOffsets(e, target, target)
+        const model = blockCaret(e)
+        if (!model) return false
+        const point = blockMotionTarget(e, model, motion)
+        if (point === null ||
+            (point.block === model.block && point.offset === model.textOffset))
+            return false
+        return setBlockCaret(e, point)
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
@@ -1185,27 +1111,18 @@ export function visual_motion(e: HTMLElement, motion?: string): boolean {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode ||
             !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
-        if (blockLocalMotions.has(motion)) {
-            const { anchorNode, anchorOffset } = selection
-            const model = blockCaret(e)
-            if (!model) return false
-            const point = blockMotionTarget(e, model, motion)
-            if (point === null ||
-                (point.block === model.block && point.offset === model.textOffset))
-                return false
-            const [focusNode, focusOffset] = blockPointToDom(point.block, point.offset)
-            if (!focusNode || !e.contains(focusNode)) return false
-            // The anchor endpoint stays where it is; only the focus moves.
-            selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-            return true
-        }
-        const [text] = getContentEditableValues(e)
-        if (text === null) return false
-        const anchor = selectionOffsetAt(e, selection.anchorNode, selection.anchorOffset)
-        const focus = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
-        const target = motionTarget(text, focus, motion)
-        if (target === null || target === focus) return false
-        return setContentEditableSelection(e, anchor, target)
+        const { anchorNode, anchorOffset } = selection
+        const model = blockCaret(e)
+        if (!model) return false
+        const point = blockMotionTarget(e, model, motion)
+        if (point === null ||
+            (point.block === model.block && point.offset === model.textOffset))
+            return false
+        const [focusNode, focusOffset] = blockPointToDom(point.block, point.offset)
+        if (!focusNode || !e.contains(focusNode)) return false
+        // The anchor endpoint stays where it is; only the focus moves.
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+        return true
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
@@ -1703,106 +1620,6 @@ function vimWordClass(char: string): number {
     return /[\p{L}\p{M}\p{N}_]/u.test(char) ? 1 : 2
 }
 
-function vim_word_native(
-    e: HTMLElement,
-    direction: "forward" | "backward",
-    plain: (e: HTMLElement) => boolean,
-): boolean {
-    if (!e?.isContentEditable) return plain(e)
-    const selection = e.ownerDocument.getSelection()
-    if (!selection?.anchorNode || !e.contains(selection.anchorNode)) return false
-    if (!selection.isCollapsed) {
-        const range = selection.getRangeAt(0)
-        selection.collapse(range.startContainer, range.startOffset)
-    }
-    const initialNode = selection.anchorNode
-    const initialOffset = selection.anchorOffset
-
-    const peek = (): { char: string; node: Node; offset: number } | null => {
-        const node = selection.anchorNode
-        const offset = selection.anchorOffset
-        selection.modify("extend", direction, "character")
-        const target = selection.focusNode
-        const targetOffset = selection.focusOffset
-        const moved =
-            target &&
-            e.contains(target) &&
-            (target !== node || selection.focusOffset !== offset)
-        const char = moved ? selection.toString() || "\n" : null
-        selection.setBaseAndExtent(node, offset, node, offset)
-        return char === null ? null : { char, node: target, offset: targetOffset }
-    }
-
-    const step = (next: { node: Node; offset: number }): boolean => {
-        const node = selection.anchorNode
-        const offset = selection.anchorOffset
-        selection.modify("move", direction, "character")
-        if (
-            !selection.anchorNode ||
-            !e.contains(selection.anchorNode) ||
-            (selection.anchorNode === node && selection.anchorOffset === offset)
-        ) {
-            if (
-                e.contains(next.node) &&
-                (next.node !== node || next.offset !== offset)
-            ) {
-                const boundary =
-                    next.node !== node && next.node.nodeType === 3
-                        ? direction === "forward" ? 0 : next.node.textContent.length
-                        : next.offset
-                selection.setBaseAndExtent(next.node, boundary, next.node, boundary)
-                return true
-            }
-            selection.setBaseAndExtent(node, offset, node, offset)
-            return false
-        }
-        if (
-            selection.anchorNode !== node &&
-            selection.anchorNode.nodeType === 3
-        ) {
-            const target = selection.anchorNode
-            const boundary = direction === "forward" ? 0 : target.textContent.length
-            selection.setBaseAndExtent(target, boundary, target, boundary)
-        }
-        return true
-    }
-
-    if (direction === "forward") {
-        let next = peek()
-        const kind = next ? vimWordClass(next.char) : 0
-        if (kind !== 0)
-            while (next && vimWordClass(next.char) === kind && step(next))
-                next = peek()
-        while (next && vimWordClass(next.char) === 0 && step(next))
-            next = peek()
-        if (
-            next &&
-            vimWordClass(next.char) !== 0 &&
-            next.node !== selection.anchorNode &&
-            next.node.nodeType === 3
-        )
-            selection.setBaseAndExtent(next.node, 0, next.node, 0)
-    } else {
-        let next = peek()
-        while (next && vimWordClass(next.char) === 0 && step(next)) next = peek()
-        if (!next) {
-            selection.setBaseAndExtent(
-                initialNode,
-                initialOffset,
-                initialNode,
-                initialOffset,
-            )
-            // A soft-wrap boundary can change visual caret position without
-            // changing the DOM offset, so use rendered text in that case.
-            return plain(e)
-        } else {
-            const kind = vimWordClass(next.char)
-            while (next && vimWordClass(next.char) === kind && step(next)) next = peek()
-        }
-    }
-    return true
-}
-
 function vimWordTarget(text: string, start: number, direction: "forward" | "backward"): number {
     if (direction === "backward") {
         let position = start - 1
@@ -1827,21 +1644,75 @@ function vimWordTarget(text: string, start: number, direction: "forward" | "back
     return position
 }
 
+/** First word start of a block, for w crossing into it. */
+function firstWordStart(text: string): number {
+    let position = 0
+    while (position < text.length && vimWordClass(text[position]) === 0) position++
+    return position
+}
+
+/** Vim w/b: start of the next or previous word, crossing blocks when this
+ * one has none. w in the caret's block consumes the word under the caret
+ * first; crossed-into blocks are searched from their edge. w only lands on
+ * word starts and falls back to the end of the last block when no later
+ * word exists, as Vim's w on the last line. */
+function blockWordStartTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    direction: "forward" | "backward",
+): BlockPoint | null {
+    const blocks = editorBlocks(e)
+    const index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    const target = vimWordTarget(model.text, model.textOffset, direction)
+    if (direction === "backward") {
+        if (target !== model.textOffset)
+            return { block: model.block, offset: target }
+        for (let i = index - 1; i >= 0; i--) {
+            const text = buildBlockText(blocks[i]).text
+            const previous = vimWordTarget(text, text.length, "backward")
+            if (previous !== text.length) return { block: blocks[i], offset: previous }
+        }
+        return null
+    }
+    if (target < model.text.length)
+        return { block: model.block, offset: target }
+    for (let i = index + 1; i < blocks.length; i++) {
+        const text = buildBlockText(blocks[i]).text
+        const next = firstWordStart(text)
+        if (next < text.length) return { block: blocks[i], offset: next }
+    }
+    const last = blocks[blocks.length - 1]
+    return { block: last, offset: buildBlockText(last).text.length }
+}
+
+/** Move the caret to a word start, as in Vim's w and b. */
+function moveWordStart(e: HTMLElement, direction: "forward" | "backward"): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const model = blockCaret(e)
+        if (!model) return false
+        const point = blockWordStartTarget(e, model, direction)
+        return point ? setBlockCaret(e, point) : false
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const target = vimWordTarget(input.value, caret, direction)
+        if (target === caret) return false
+        input.setSelectionRange(target, target)
+        return true
+    })
+}
+
 /** Move to the start of the next word, as in Vim's `w`. */
-const vim_forward_word_plain = wrap_input((text, start) => [
-    null, vimWordTarget(text, start, "forward"), null,
-])
+export const vim_forward_word = (e: HTMLElement) =>
+    moveWordStart(e, "forward")
 
 /** Move to the start of this or the preceding word, as in Vim's `b`. */
-const vim_backward_word_plain = wrap_input((text, start) => [
-    null, vimWordTarget(text, start, "backward"), null,
-])
-
-export const vim_forward_word = (e: HTMLElement) =>
-    vim_word_native(e, "forward", vim_forward_word_plain)
-
 export const vim_backward_word = (e: HTMLElement) =>
-    vim_word_native(e, "backward", vim_backward_word_plain)
+    moveWordStart(e, "backward")
 
 function visualWord(e: HTMLElement, direction: "forward" | "backward"): boolean {
     if (!e) return false
@@ -1849,15 +1720,15 @@ function visualWord(e: HTMLElement, direction: "forward" | "backward"): boolean 
         const selection = e.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode ||
             !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
-        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
-        selection.collapse(focusNode, focusOffset)
-        const plain = direction === "forward" ? vim_forward_word_plain : vim_backward_word_plain
-        if (!vim_word_native(e, direction, plain)) {
-            selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-            return false
-        }
-        selection.setBaseAndExtent(anchorNode, anchorOffset,
-            selection.anchorNode, selection.anchorOffset)
+        const { anchorNode, anchorOffset } = selection
+        const model = blockCaret(e)
+        if (!model) return false
+        const point = blockWordStartTarget(e, model, direction)
+        if (!point) return false
+        const [focusNode, focusOffset] = blockPointToDom(point.block, point.offset)
+        if (!focusNode || !e.contains(focusNode)) return false
+        // The anchor endpoint stays where it is; only the focus moves.
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
         return true
     }
     return applyToElem(e, input => {
