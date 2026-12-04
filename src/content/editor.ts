@@ -62,13 +62,27 @@ const editorPutCommands = new Set([
     "visual_line_put",
 ])
 
+// Search commands run against the page's editor even while the
+// commandline is focused: the / and ? prompts execute them from there,
+// and the commandline frame has none of the page's editor state.
+const editorSearchCommands = new Set([
+    "editor_search",
+    "editor_search_backward",
+    "editor_search_next",
+    "editor_search_previous",
+    "editor_search_word_forward",
+    "editor_search_word_backward",
+])
+
 export const EditorCmds = new Proxy(_EditorCmds, {
     get(target, property) {
         if (target[property]) {
             return (...args) => {
+                const command = typeof property === "string" ? property : ""
                 if (
+                    !editorSearchCommands.has(command) &&
                     (document.activeElement as any).src ===
-                    browser.runtime.getURL("static/commandline.html")
+                        browser.runtime.getURL("static/commandline.html")
                 ) {
                     return messageOwnTab(
                         "commandline_frame",
@@ -76,7 +90,6 @@ export const EditorCmds = new Proxy(_EditorCmds, {
                         [property].concat(args),
                     )
                 }
-                const command = typeof property === "string" ? property : ""
                 const editorArgs = editorPutCommands.has(command)
                     ? unnamedRegister ? [unnamedRegister.text, unnamedRegister.linewise] : []
                     : args
