@@ -173,6 +173,9 @@ function* ParserController() {
         hint: hinting.parser,
         gobble: gobblemode.parser,
         visual: keys => generic.parser("vmaps", keys, isCountAware()),
+        editorvisual: keys => generic.parser("editorvisualmaps", keys, false),
+        editorvisualline: keys => generic.parser("editorvisuallinemaps", keys, false),
+        editoroperator: keys => generic.parser("editoroperatormaps", keys, false),
         nmode: nmode.parser,
     }
 
@@ -232,7 +235,10 @@ function* ParserController() {
                     currentMode !== "nmode" &&
                     currentMode !== "ignore" &&
                     currentMode !== "hint" &&
-                    currentMode !== "input"
+                    currentMode !== "input" &&
+                    currentMode !== "editorvisual" &&
+                    currentMode !== "editorvisualline" &&
+                    currentMode !== "editoroperator"
                 ) {
                     if (textEditable) {
                         if (currentMode !== "insert") {
@@ -241,7 +247,13 @@ function* ParserController() {
                     } else if (currentMode === "insert") {
                         contentState.mode = "normal"
                     }
-                } else if (currentMode === "input" && !textEditable) {
+                } else if (
+                    (currentMode === "input" ||
+                        currentMode === "editorvisual" ||
+                        currentMode === "editorvisualline" ||
+                        currentMode === "editoroperator") &&
+                    !textEditable
+                ) {
                     contentState.mode = "normal"
                 }
 
@@ -262,8 +274,22 @@ function* ParserController() {
                     response,
                 )
 
-                if (response.isMatch && !(keyevent instanceof MinimalKey)) {
-                    canceller.push(keyevent)
+                if (!(keyevent instanceof MinimalKey)) {
+                    const blockUnmapped =
+                        !response.isMatch &&
+                        (contentState.mode === "editorvisual" ||
+                            contentState.mode === "editorvisualline" ||
+                            contentState.mode === "editoroperator" ||
+                            (contentState.mode === "input" &&
+                                config.get("inputmodeblockunmapped") === "true")) &&
+                        textEditable &&
+                        keyevent.type === "keydown" &&
+                        !keyevent.ctrlKey &&
+                        !keyevent.altKey &&
+                        !keyevent.metaKey &&
+                        ([...keyevent.key].length === 1 ||
+                            ["Backspace", "Delete", "Enter"].includes(keyevent.key))
+                    if (response.isMatch || blockUnmapped) canceller.push(keyevent)
                 }
 
                 if (response.exstr) {

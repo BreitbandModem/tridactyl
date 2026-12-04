@@ -21,6 +21,9 @@
 /** ignore this line */
 
 import {
+    applyToElem,
+    getContentEditableValues,
+    setContentEditableValues,
     wrap_input,
     needs_text,
     getWordBoundaries,
@@ -296,7 +299,7 @@ export const kill_whole_line = wrap_input(
 /**
  * Behaves like readline's [kill_word](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC15). Deletes every character from the caret to the end of a word, with words being defined by the wordpattern setting.
  **/
-export const kill_word = wrap_input(
+const kill_word_plain = wrap_input(
     needs_text((text, selectionStart) => {
         const boundaries = getWordBoundaries(text, selectionStart, false)
         if (selectionStart < boundaries[1]) {
@@ -314,10 +317,38 @@ export const kill_word = wrap_input(
     }),
 )
 
+export const kill_word = (e: HTMLElement) => {
+    if (!e.isContentEditable) return kill_word_plain(e)
+
+    const selection = e.ownerDocument.getSelection()
+    const originalRange = selection.rangeCount
+        ? selection.getRangeAt(0).cloneRange()
+        : null
+    let shouldDelete = false
+    const selected = wrap_input(
+        needs_text((text, start) => {
+            const end = getWordBoundaries(text, start, false)[1]
+            shouldDelete = end > start
+            return [null, start, shouldDelete ? end : start]
+        }),
+    )(e)
+    if (selected && shouldDelete && originalRange) {
+        const end = selection.getRangeAt(0)
+        selection.setBaseAndExtent(
+            originalRange.startContainer,
+            originalRange.startOffset,
+            end.endContainer,
+            end.endOffset,
+        )
+        e.ownerDocument.execCommand("insertText", false, "")
+    }
+    return selected
+}
+
 /**
  * Behaves like readline's [backward_kill_word](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC15). Deletes every character from the caret to the beginning of a word with word being defined by the wordpattern setting.
  **/
-export const backward_kill_word = wrap_input(
+const backward_kill_word_plain = wrap_input(
     needs_text((text, selectionStart) => {
         const boundaries = getWordBoundaries(text, selectionStart, true)
         if (selectionStart > boundaries[0]) {
@@ -334,6 +365,27 @@ export const backward_kill_word = wrap_input(
         }
     }),
 )
+
+export const backward_kill_word = (e: HTMLElement) => {
+    if (!e.isContentEditable) return backward_kill_word_plain(e)
+
+    let shouldDelete = false
+    const selected = wrap_input(
+        needs_text((text, end) => {
+            const lineStart = text.lastIndexOf("\n", end - 1) + 1
+            const nextNewline = text.indexOf("\n", end)
+            const lineEnd = nextNewline < 0 ? text.length : nextNewline
+            if (!text.slice(lineStart, lineEnd).trim())
+                return [null, null, null]
+            const start = getWordBoundaries(text, end, true)[0]
+            shouldDelete = start < end
+            return [null, shouldDelete ? start : end, end]
+        }),
+    )(e)
+    if (selected && shouldDelete)
+        e.ownerDocument.execCommand("insertText", false, "")
+    return selected
+}
 
 /** Deletes back to the previous sequence of letters, or deletes the selection. */
 export const unix_word_rubout = wrap_input(
@@ -385,7 +437,7 @@ export const end_of_line = wrap_input(
 /**
  * Behaves like readline's [forward_char](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC12). Moves the caret one character to the right.
  **/
-export const forward_char = wrap_input((text, selectionStart) => [
+const forward_char_plain = wrap_input((text, selectionStart) => [
     null,
     selectionStart + 1,
     null,
@@ -394,18 +446,41 @@ export const forward_char = wrap_input((text, selectionStart) => [
 /**
  * Behaves like readline's [backward_char](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC12). Moves the caret one character to the left.
  **/
-export const backward_char = wrap_input(
+const backward_char_plain = wrap_input(
     (text, selectionStart) => [null, selectionStart - 1, null],
 )
 
-export const previous_line = wrap_input(
+function move_caret(
+    e: HTMLElement,
+    direction: "forward" | "backward",
+    granularity: "character" | "line",
+    plain: (e: HTMLElement) => boolean,
+): boolean {
+    if (!e?.isContentEditable) return plain(e)
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.anchorNode || !e.contains(selection.anchorNode)) return false
+    const node = selection.anchorNode
+    const offset = selection.anchorOffset
+    selection.modify("move", direction, granularity)
+    if (!selection.anchorNode || !e.contains(selection.anchorNode))
+        selection.setBaseAndExtent(node, offset, node, offset)
+    return true
+}
+
+export const forward_char = (e: HTMLElement) =>
+    move_caret(e, "forward", "character", forward_char_plain)
+
+export const backward_char = (e: HTMLElement) =>
+    move_caret(e, "backward", "character", backward_char_plain)
+
+const previous_line_plain = wrap_input(
     (text,selectionStart) => {
         const leftNewLinePos = text.slice(0, selectionStart).lastIndexOf("\n")
         let width = 0
         if (leftNewLinePos!==-1) {
             width = selectionStart - leftNewLinePos
         } else {
-            return[text, 0, null]
+            return[null, selectionStart, null]
         }
         const previousLeftNewLinePos = text.slice(0, leftNewLinePos).lastIndexOf("\n", selectionStart)
         let position
@@ -414,11 +489,11 @@ export const previous_line = wrap_input(
         } else {
             position=leftNewLinePos
         }
-        return [text, position, null]
+        return [null, position, null]
     }
 )
 
-export const next_line = wrap_input(
+const next_line_plain = wrap_input(
     (text, selectionStart) => {
         const leftNewLinePos = text.slice(0, selectionStart).lastIndexOf("\n")
         let width
@@ -430,7 +505,7 @@ export const next_line = wrap_input(
         const rightNewLinePos=text.indexOf("\n",selectionStart)
         let position
         if (rightNewLinePos==-1) {
-            position=text.length
+            position=selectionStart
         } else {
             const nextRightNewLinePos = text.indexOf("\n", rightNewLinePos + 1)
             if (nextRightNewLinePos == -1 || rightNewLinePos + width < nextRightNewLinePos) {
@@ -439,9 +514,831 @@ export const next_line = wrap_input(
                 position=nextRightNewLinePos
             }
         }
-        return [text, position, null]
+        return [null, position, null]
     }
 )
+
+export const previous_line = (e: HTMLElement) =>
+    move_caret(e, "backward", "line", previous_line_plain)
+
+export const next_line = (e: HTMLElement) =>
+    move_caret(e, "forward", "line", next_line_plain)
+
+type VimMotion =
+    | "line_start"
+    | "line_first_nonblank"
+    | "line_end"
+    | "word_end"
+    | "big_word_end"
+    | "backward_word_end"
+    | "backward_big_word_end"
+    | "matching_bracket"
+    | "previous_paragraph"
+    | "next_paragraph"
+    | "document_start"
+    | "document_end"
+    | "half_page_up"
+    | "half_page_down"
+
+const vimMotions = new Set<string>([
+    "line_start",
+    "line_first_nonblank",
+    "line_end",
+    "word_end",
+    "big_word_end",
+    "backward_word_end",
+    "backward_big_word_end",
+    "matching_bracket",
+    "previous_paragraph",
+    "next_paragraph",
+    "document_start",
+    "document_end",
+    "half_page_up",
+    "half_page_down",
+])
+
+function lineBounds(text: string, caret: number): [number, number] {
+    const start = text.lastIndexOf("\n", Math.max(0, caret - 1)) + 1
+    const newline = text.indexOf("\n", caret)
+    return [start, newline < 0 ? text.length : newline]
+}
+
+/** Line end without editor-managed zero-width placeholders. */
+function visibleLineEnd(text: string, caret: number): number {
+    let end = lineBounds(text, caret)[1]
+    while (end > caret && text[end - 1] === placeholderChar) end--
+    return end
+}
+
+function firstNonBlank(text: string, start: number, end: number): number {
+    while (start < end && (text[start] === " " || text[start] === "\t")) start++
+    return start
+}
+
+function vimWordRuns(text: string, start: number, end: number, big: boolean): TextPair[] {
+    const kindOf = (char: string) => big ? (/\s/.test(char) ? 0 : 1) : vimWordClass(char)
+    const runs: TextPair[] = []
+    let position = start
+    while (position < end) {
+        if (kindOf(text[position]) === 0) {
+            position++
+            continue
+        }
+        const runStart = position
+        const kind = kindOf(text[position])
+        while (position < end && kindOf(text[position]) === kind) position++
+        runs.push([runStart, position])
+    }
+    return runs
+}
+
+function wordEndTarget(text: string, caret: number, big: boolean): number {
+    let [lineStart, lineEnd] = lineBounds(text, caret)
+    let search = caret
+    while (true) {
+        const run = vimWordRuns(text, lineStart, lineEnd, big)
+            .find(([, end]) => end > search)
+        if (run) return run[1]
+        if (lineEnd >= text.length) return caret
+        lineStart = lineEnd + 1
+        const newline = text.indexOf("\n", lineStart)
+        lineEnd = newline < 0 ? text.length : newline
+        search = lineStart - 1
+    }
+}
+
+function backwardWordEndTarget(text: string, caret: number, big: boolean): number {
+    let [lineStart, lineEnd] = lineBounds(text, caret)
+    let search = caret
+    while (true) {
+        const previous = vimWordRuns(text, lineStart, lineEnd, big)
+            .filter(([, end]) => end < search)
+            .pop()
+        if (previous) return previous[1]
+        if (lineStart === 0) return lineStart
+        lineEnd = lineStart - 1
+        lineStart = text.lastIndexOf("\n", lineEnd - 1) + 1
+        search = lineEnd + 1
+    }
+}
+
+function textLineSpans(text: string): TextPair[] {
+    const spans: TextPair[] = []
+    let start = 0
+    while (start <= text.length) {
+        const newline = text.indexOf("\n", start)
+        const end = newline < 0 ? text.length : newline
+        spans.push([start, end])
+        if (newline < 0) break
+        start = newline + 1
+    }
+    return spans
+}
+
+function paragraphStarts(text: string): number[] {
+    const starts = [0]
+    const spans = textLineSpans(text)
+    let previousBlank = false
+    for (let i = 0; i < spans.length; i++) {
+        const [start, end] = spans[i]
+        const blank = !text.slice(start, end).trim()
+        if (i > 0 && previousBlank && !blank) starts.push(start)
+        previousBlank = blank
+    }
+    return starts
+}
+
+function textParagraphTarget(text: string, caret: number, direction: "forward" | "backward"): number {
+    const starts = paragraphStarts(text)
+    const currentStart = starts.filter(start => start <= caret).pop() ?? 0
+    if (direction === "forward")
+        return starts.find(start => start > currentStart) ?? text.length
+    if (caret > currentStart) return currentStart
+    return starts.filter(start => start < currentStart).pop() ?? 0
+}
+
+function lineMoveTarget(text: string, caret: number, delta: number): number {
+    const spans = textLineSpans(text)
+    const index = spans.findIndex(([start, end]) => caret >= start && caret <= end)
+    const current = index < 0 ? 0 : index
+    const column = caret - spans[current][0]
+    const target = spans[Math.max(0, Math.min(spans.length - 1, current + delta))]
+    return Math.min(target[0] + column, target[1])
+}
+
+function topLevelBlocks(e: HTMLElement): HTMLElement[] {
+    const blocks = Array.from(e.children).filter(
+        (child): child is HTMLElement =>
+            child instanceof HTMLElement && child.matches(blockSelector),
+    )
+    return blocks.length ? blocks : [e]
+}
+
+function selectionOffsetAt(e: HTMLElement, node: Node, offset: number): number {
+    const selection = e.ownerDocument.getSelection()
+    const anchorNode = selection.anchorNode
+    const anchorOffset = selection.anchorOffset
+    const focusNode = selection.focusNode
+    const focusOffset = selection.focusOffset
+    selection.setBaseAndExtent(node, offset, node, offset)
+    const [, start] = getContentEditableValues(e)
+    if (anchorNode && focusNode)
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+    else
+        selection.setBaseAndExtent(e, 0, e, 0)
+    return start ?? 0
+}
+
+function topLevelBlockOffset(e: HTMLElement, block: HTMLElement, after: boolean): number {
+    if (block === e)
+        return after ? (getContentEditableValues(e)[0]?.length ?? 0) : 0
+    const [node, offset] = blockBoundary(block, after)
+    return selectionOffsetAt(e, node, offset)
+}
+
+function currentTopLevelIndex(e: HTMLElement, blocks: HTMLElement[]): number {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode) return 0
+    const node = selection.focusNode === e
+        ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
+        : selection.focusNode
+    const index = blocks.findIndex(block => block === node || block.contains(node))
+    return index < 0 ? 0 : index
+}
+
+function contentEditableParagraphTarget(
+    e: HTMLElement,
+    text: string,
+    caret: number,
+    direction: "forward" | "backward",
+): number {
+    const blocks = topLevelBlocks(e)
+    const index = currentTopLevelIndex(e, blocks)
+    const starts = blocks.map(block => topLevelBlockOffset(e, block, false))
+    const currentStart = starts[index] ?? 0
+    if (direction === "forward") return starts[index + 1] ?? text.length
+    if (caret > currentStart) return currentStart
+    return starts[index - 1] ?? 0
+}
+
+function blockHalfPageTarget(e: HTMLElement, text: string, delta: number): number {
+    const blocks = topLevelBlocks(e)
+    const index = currentTopLevelIndex(e, blocks)
+    const target = index + delta
+    if (target < 0) return 0
+    if (target >= blocks.length) return text.length
+    return topLevelBlockOffset(e, blocks[target], false)
+}
+
+function bracketTarget(text: string, caret: number): number | null {
+    const [, lineEnd] = lineBounds(text, caret)
+    let index = -1
+    for (let i = caret; i < lineEnd; i++)
+        if ("()[]{}".includes(text[i])) {
+            index = i
+            break
+        }
+    if (index < 0) return null
+    const char = text[index]
+    const opens = "([{"
+    const closes = ")]}"
+    let match = -1
+    if (opens.includes(char)) {
+        const close = closes[opens.indexOf(char)]
+        let depth = 0
+        for (let i = index; i < text.length; i++) {
+            if (text[i] === char) depth++
+            else if (text[i] === close && --depth === 0) {
+                match = i
+                break
+            }
+        }
+    } else {
+        const open = opens[closes.indexOf(char)]
+        let depth = 0
+        for (let i = index; i >= 0; i--) {
+            if (text[i] === char) depth++
+            else if (text[i] === open && --depth === 0) {
+                match = i
+                break
+            }
+        }
+    }
+    if (match < 0) return null
+    return match < caret ? match : match + 1
+}
+
+function motionTarget(
+    e: HTMLElement,
+    text: string,
+    caret: number,
+    motion: VimMotion | string,
+): number | null {
+    switch (motion) {
+        case "line_start": {
+            return lineBounds(text, caret)[0]
+        }
+        case "line_first_nonblank": {
+            const [start, end] = lineBounds(text, caret)
+            return firstNonBlank(text, start, end)
+        }
+        case "line_end":
+            return visibleLineEnd(text, caret)
+        case "word_end":
+            return wordEndTarget(text, caret, false)
+        case "big_word_end":
+            return wordEndTarget(text, caret, true)
+        case "backward_word_end":
+            return backwardWordEndTarget(text, caret, false)
+        case "backward_big_word_end":
+            return backwardWordEndTarget(text, caret, true)
+        case "matching_bracket":
+            return bracketTarget(text, caret)
+        case "previous_paragraph":
+            return e.isContentEditable
+                ? contentEditableParagraphTarget(e, text, caret, "backward")
+                : textParagraphTarget(text, caret, "backward")
+        case "next_paragraph":
+            return e.isContentEditable
+                ? contentEditableParagraphTarget(e, text, caret, "forward")
+                : textParagraphTarget(text, caret, "forward")
+        case "document_start":
+            return 0
+        case "document_end":
+            return text.length
+        case "half_page_up":
+            return e.isContentEditable
+                ? blockHalfPageTarget(e, text, -10)
+                : lineMoveTarget(text, caret, -10)
+        case "half_page_down":
+            return e.isContentEditable
+                ? blockHalfPageTarget(e, text, 10)
+                : lineMoveTarget(text, caret, 10)
+        default:
+            return null
+    }
+}
+
+function contentEditablePoint(e: HTMLElement, offset: number): [Node, number] {
+    if (offset <= 0) return blockBoundary(editorBlocks(e)[0], false)
+    const [text] = getContentEditableValues(e)
+    if (text === null || offset >= text.length) {
+        const blocks = editorBlocks(e)
+        return blockBoundary(blocks[blocks.length - 1], true)
+    }
+    setContentEditableValues(e, null, offset, offset)
+    const selection = e.ownerDocument.getSelection()
+    return [selection.focusNode, selection.focusOffset]
+}
+
+function setContentEditableOffsets(e: HTMLElement, start: number, end: number): boolean {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection) return false
+    const [startNode, startOffset] = contentEditablePoint(e, start)
+    const [endNode, endOffset] = contentEditablePoint(e, end)
+    if (!startNode || !endNode) return false
+    selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+    return true
+}
+
+function setContentEditableSelection(
+    e: HTMLElement,
+    anchorOffset: number,
+    focusOffset: number,
+): boolean {
+    return setContentEditableOffsets(e, anchorOffset, focusOffset)
+}
+
+/** Move the caret to a Vim motion target in input mode. */
+export function vim_motion(e: HTMLElement, motion?: string): boolean {
+    if (!e || !motion || !vimMotions.has(motion)) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const [text] = getContentEditableValues(e)
+        if (text === null) return false
+        const caret = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
+        const target = motionTarget(e, text, caret, motion)
+        if (target === null || target === caret) return false
+        return setContentEditableOffsets(e, target, target)
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const target = motionTarget(e, input.value, caret, motion)
+        if (target === null || target === caret) return false
+        input.setSelectionRange(target, target)
+        return true
+    })
+}
+
+/** Extend the active visual selection to a Vim motion target. */
+export function visual_motion(e: HTMLElement, motion?: string): boolean {
+    if (!e || !motion || !vimMotions.has(motion)) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode ||
+            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
+        const [text] = getContentEditableValues(e)
+        if (text === null) return false
+        const anchor = selectionOffsetAt(e, selection.anchorNode, selection.anchorOffset)
+        const focus = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
+        const target = motionTarget(e, text, focus, motion)
+        if (target === null || target === focus) return false
+        return setContentEditableSelection(e, anchor, target)
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart
+        const focus = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const target = motionTarget(e, input.value, focus, motion)
+        if (target === null || target === focus) return false
+        input.setSelectionRange(Math.min(anchor, target), Math.max(anchor, target),
+            target < anchor ? "backward" : "forward")
+        return true
+    })
+}
+
+export function delete_under_caret(e: HTMLElement): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const [text] = getContentEditableValues(e)
+        if (text === null) return false
+        const caret = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
+        if (caret >= visibleLineEnd(text, caret)) return false
+        selection.collapse(selection.focusNode, selection.focusOffset)
+        selection.modify("extend", "forward", "character")
+        if (selection.isCollapsed) return false
+        if (isPlaceholderText(selection.focusNode as Text) &&
+            selection.toString() === selection.focusNode.textContent) {
+            selection.collapse(selection.anchorNode, selection.anchorOffset)
+            return false
+        }
+        return e.ownerDocument.execCommand("insertText", false, "")
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const [, lineEnd] = lineBounds(input.value, caret)
+        if (caret >= lineEnd) return false
+        input.setSelectionRange(caret, caret + 1)
+        return input.ownerDocument.execCommand("insertText", false, "")
+    })
+}
+
+export function delete_to_line_end(e: HTMLElement): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const [text] = getContentEditableValues(e)
+        if (text === null) return false
+        const caret = selectionOffsetAt(e, selection.focusNode, selection.focusOffset)
+        const target = motionTarget(e, text, caret, "line_end")
+        if (target === null || caret >= target) return false
+        return setContentEditableOffsets(e, caret, target) &&
+            e.ownerDocument.execCommand("insertText", false, "")
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const [, lineEnd] = lineBounds(input.value, caret)
+        if (caret >= lineEnd) return false
+        input.setSelectionRange(caret, lineEnd)
+        return input.ownerDocument.execCommand("insertText", false, "")
+    })
+}
+
+function lineUnit(block: HTMLElement): HTMLElement {
+    const item = block.closest("li")
+    return item && item !== block ? item : block
+}
+
+export function delete_line(e: HTMLElement): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const node = selection.focusNode === e
+            ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
+            : selection.focusNode
+        const block = editorBlocks(e).find(candidate =>
+            candidate === node || candidate.contains(node))
+        if (!block) return false
+        const unit = lineUnit(block)
+        const previous = unit.previousElementSibling as HTMLElement | null
+        const next = unit.nextElementSibling as HTMLElement | null
+        const range = e.ownerDocument.createRange()
+        if (previous) {
+            // Text-level start: element-level endpoints make Firefox strip
+            // neighboring whitespace. Element-level end only when the unit
+            // ends with hard breaks or editor placeholders, so they are
+            // removed with the unit instead of leaking into the previous one.
+            const [startNode, startOffset] = blockBoundary(lastEditorBlock(previous), true)
+            const [endNode, endOffset] = unitContentEnd(unit)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+        } else if (next) {
+            const [startNode, startOffset] = blockBoundary(block, false)
+            const [endNode, endOffset] = blockBoundary(firstEditorBlock(next), false)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+        } else {
+            range.selectNodeContents(unit)
+        }
+        selection.removeAllRanges()
+        selection.addRange(range)
+        if (!e.ownerDocument.execCommand("delete")) return false
+        const remaining = editorBlocks(e)
+        const following = next && next.isConnected
+            ? remaining.find(candidate => candidate === next || next.contains(candidate)) || next
+            : null
+        const preceding = previous && previous.isConnected
+            ? remaining.find(candidate => candidate === previous || previous.contains(candidate)) || previous
+            : null
+        if (following) {
+            const [node, offset] = blockBoundary(following, false)
+            selection.setBaseAndExtent(node, offset, node, offset)
+        } else if (preceding) {
+            const [node, offset] = blockBoundary(preceding, false)
+            selection.setBaseAndExtent(node, offset, node, offset)
+        } else {
+            selection.setBaseAndExtent(e, 0, e, 0)
+        }
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLTextAreaElement) || input.selectionStart === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        let start = input.value.lastIndexOf("\n", caret - 1) + 1
+        const newline = input.value.indexOf("\n", caret)
+        const end = newline < 0 ? input.value.length : newline + 1
+        if (newline < 0 && start > 0) start -= 1
+        input.setSelectionRange(start, end)
+        return input.ownerDocument.execCommand("insertText", false, "")
+    })
+}
+
+function visualLinePosition(text: string, focus: number, direction: "forward" | "backward"): number {
+    const lineStart = text.lastIndexOf("\n", focus - 1) + 1
+    const column = focus - lineStart
+    if (direction === "backward") {
+        if (lineStart === 0) return focus
+        const previousEnd = lineStart - 1
+        const previousStart = text.lastIndexOf("\n", previousEnd - 1) + 1
+        return Math.min(previousEnd, previousStart + column)
+    }
+    const lineEnd = text.indexOf("\n", focus)
+    if (lineEnd < 0) return focus
+    const nextStart = lineEnd + 1
+    const nextEnd = text.indexOf("\n", nextStart)
+    return Math.min(nextEnd < 0 ? text.length : nextEnd, nextStart + column)
+}
+
+function visualMove(e: HTMLElement, direction: "forward" | "backward", unit: "character" | "line"): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !e.contains(selection.anchorNode)) return false
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+        selection.modify("extend", direction, unit)
+        if (!selection.focusNode || !e.contains(selection.focusNode))
+            selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        const { selectionStart: start, selectionEnd: end, selectionDirection } = input
+        if (start === null || end === null) return false
+        const anchor = selectionDirection === "backward" ? end : start
+        const focus = selectionDirection === "backward" ? start : end
+        const target = unit === "line"
+            ? visualLinePosition(input.value, focus, direction)
+            : Math.max(0, Math.min(input.value.length, focus + (direction === "forward" ? 1 : -1)))
+        input.setSelectionRange(Math.min(anchor, target), Math.max(anchor, target), target < anchor ? "backward" : "forward")
+        return true
+    })
+}
+
+export const visual_forward_char = (e: HTMLElement) => visualMove(e, "forward", "character")
+export const visual_backward_char = (e: HTMLElement) => visualMove(e, "backward", "character")
+export const visual_next_line = (e: HTMLElement) => visualMove(e, "forward", "line")
+export const visual_previous_line = (e: HTMLElement) => visualMove(e, "backward", "line")
+
+/** Swap the active and fixed ends of an editor visual selection. */
+export function visual_swap_ends(e: HTMLElement): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode ||
+            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
+        selection.setBaseAndExtent(
+            selection.focusNode, selection.focusOffset,
+            selection.anchorNode, selection.anchorOffset,
+        )
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        input.setSelectionRange(input.selectionStart, input.selectionEnd,
+            input.selectionDirection === "backward" ? "forward" : "backward")
+        return true
+    })
+}
+
+type TextPair = [number, number]
+
+function escapedAt(text: string, index: number): boolean {
+    let slashes = 0
+    for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) slashes++
+    return slashes % 2 !== 0
+}
+
+function closestPair(text: string, caret: number, pairs: TextPair[]): TextPair | null {
+    const enclosing = pairs
+        .filter(([open, close]) => open <= caret && caret <= close + 1)
+        .sort((a, b) => (a[1] - a[0]) - (b[1] - b[0]))[0]
+    if (enclosing) return enclosing
+
+    const nextLine = text.indexOf("\n", caret)
+    const lineEnd = nextLine < 0 ? text.length : nextLine
+    return pairs
+        .filter(([open]) => caret <= open && open < lineEnd)
+        .sort((a, b) => a[0] - b[0])[0] || null
+}
+
+function quotePair(text: string, caret: number): TextPair | null {
+    const pairs: Array<[number, number]> = []
+    let ascii: number | null = null
+    let curly: number | null = null
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i]
+        if (char !== '"' && char !== "“" && char !== "”") continue
+        if (escapedAt(text, i)) continue
+        if (char === '"') {
+            if (ascii === null) ascii = i
+            else {
+                pairs.push([ascii, i])
+                ascii = null
+            }
+        } else if (char === "“") {
+            if (curly === null) curly = i
+        } else if (curly !== null) {
+            pairs.push([curly, i])
+            curly = null
+        }
+    }
+
+    return closestPair(text, caret, pairs)
+}
+
+function parenPair(text: string, caret: number): TextPair | null {
+    const pairs: TextPair[] = []
+    const openings: number[] = []
+    for (let i = 0; i < text.length; i++) {
+        if ((text[i] !== "(" && text[i] !== ")") || escapedAt(text, i)) continue
+        if (text[i] === "(") openings.push(i)
+        else if (openings.length) pairs.push([openings.pop(), i])
+    }
+    return closestPair(text, caret, pairs)
+}
+
+function visualTextObject(
+    e: HTMLElement,
+    find: (text: string, caret: number) => TextPair | null,
+    around: boolean,
+): boolean {
+    return visualTextRange(e, (text, caret) => {
+        const pair = find(text, caret)
+        return pair ? around ? [pair[0], pair[1] + 1] : [pair[0] + 1, pair[1]] : null
+    })
+}
+
+function visualTextRange(
+    e: HTMLElement,
+    bounds: (text: string, caret: number, selected: boolean) => TextPair | null,
+): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode ||
+            !e.contains(selection.focusNode)) return false
+        const selected = !selection.isCollapsed
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+        const [text] = getContentEditableValues(e)
+        if (text === null) return false
+        selection.setBaseAndExtent(e, 0, focusNode, focusOffset)
+        const caret = selection.toString().length
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+        const selectionBounds = bounds(text, caret, selected)
+        if (!selectionBounds) return false
+        setContentEditableValues(e, null, ...selectionBounds)
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const selected = input.selectionStart !== input.selectionEnd
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const selectionBounds = bounds(input.value, caret, selected)
+        if (!selectionBounds) return false
+        input.setSelectionRange(...selectionBounds, "forward")
+        return true
+    })
+}
+
+/** Select inside an enclosing ASCII or curly quote pair, or the next pair on this line. */
+export const visual_inside_quotes = (e: HTMLElement) => visualTextObject(e, quotePair, false)
+export const visual_around_quotes = (e: HTMLElement) => visualTextObject(e, quotePair, true)
+export const visual_inside_parens = (e: HTMLElement) => visualTextObject(e, parenPair, false)
+export const visual_around_parens = (e: HTMLElement) => visualTextObject(e, parenPair, true)
+
+function wordTextBounds(text: string, caret: number, around: boolean, big = false, selected = false): TextPair | null {
+    const lineStart = text.lastIndexOf("\n", caret - 1) + 1
+    const newline = text.indexOf("\n", caret)
+    const lineEnd = newline < 0 ? text.length : newline
+    const kindOf = (char: string) => big ? /\s/.test(char) ? 0 : 1 : vimWordClass(char)
+    let position = selected && caret > lineStart &&
+        (caret >= lineEnd || kindOf(text[caret]) === 0) &&
+        kindOf(text[caret - 1]) !== 0 ? caret - 1 : caret
+    while (position < lineEnd && kindOf(text[position]) === 0) position++
+    if (position === lineEnd) {
+        position = caret - 1
+        while (position >= lineStart && kindOf(text[position]) === 0) position--
+    }
+    if (position < lineStart || position >= lineEnd) return null
+    const kind = kindOf(text[position])
+    let start = position
+    let end = position + 1
+    while (start > lineStart && kindOf(text[start - 1]) === kind) start--
+    while (end < lineEnd && kindOf(text[end]) === kind) end++
+    if (around) {
+        const wordEnd = end
+        while (end < lineEnd && (text[end] === " " || text[end] === "\t")) end++
+        if (end === wordEnd)
+            while (start > lineStart && (text[start - 1] === " " || text[start - 1] === "\t")) start--
+    }
+    return [start, end]
+}
+
+export const visual_inside_word = (e: HTMLElement) =>
+    visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, false, false, selected))
+export const visual_around_word = (e: HTMLElement) =>
+    visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, true, false, selected))
+export const visual_inside_big_word = (e: HTMLElement) =>
+    visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, false, true, selected))
+export const visual_around_big_word = (e: HTMLElement) =>
+    visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, true, true, selected))
+
+const lineSelections = new WeakMap<HTMLElement, { anchor: number; focus: number; reversed?: boolean }>()
+const blockSelector = "p,h1,h2,h3,h4,h5,h6,div,li,pre,blockquote"
+
+function editorBlocks(e: HTMLElement): HTMLElement[] {
+    const blocks = Array.from(e.querySelectorAll<HTMLElement>(blockSelector))
+        .filter(block => !block.querySelector(blockSelector))
+    return blocks.length ? blocks : [e]
+}
+
+function lineStarts(text: string): number[] {
+    const starts = [0]
+    for (let i = 0; i < text.length; i++)
+        if (text[i] === "\n") starts.push(i + 1)
+    return starts
+}
+
+function renderLineSelection(e: HTMLElement): boolean {
+    const state = lineSelections.get(e)
+    if (!state) return false
+    const backward = state.focus < state.anchor ||
+        (state.focus === state.anchor && state.reversed)
+    if (e.isContentEditable) {
+        const blocks = editorBlocks(e)
+        const selection = e.ownerDocument.getSelection()
+        const boundary = (block: HTMLElement, after: boolean): [Node, number] => {
+            const parent = block.parentNode
+            const index = Array.prototype.indexOf.call(parent.childNodes, block)
+            return [parent, index + (after ? 1 : 0)]
+        }
+        const anchor = blocks[Math.min(state.anchor, blocks.length - 1)]
+        const focus = blocks[Math.min(state.focus, blocks.length - 1)]
+        selection.setBaseAndExtent(
+            ...boundary(anchor, backward),
+            ...boundary(focus, !backward),
+        )
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        const starts = lineStarts(input.value)
+        const anchor = Math.min(state.anchor, starts.length - 1)
+        const focus = Math.min(state.focus, starts.length - 1)
+        const first = Math.min(anchor, focus)
+        const last = Math.max(anchor, focus)
+        input.setSelectionRange(
+            starts[first],
+            starts[last + 1] ?? input.value.length,
+            backward ? "backward" : "forward",
+        )
+        return true
+    })
+}
+
+/** Begin selecting the whole logical line containing the caret. */
+export function visual_line_start(e: HTMLElement): boolean {
+    if (!e) return false
+    let index = 0
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const node = selection.focusNode === e
+            ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
+            : selection.focusNode
+        index = editorBlocks(e).findIndex(block => block === node || block.contains(node))
+        if (index < 0) return false
+    } else {
+        index = applyToElem(e, input => {
+            if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return -1
+            return lineStarts(input.value).findIndex((start, i, starts) =>
+                start <= input.selectionStart && (starts[i + 1] ?? Infinity) > input.selectionStart)
+        })
+        if (index < 0) return false
+    }
+    lineSelections.set(e, { anchor: index, focus: index })
+    return renderLineSelection(e)
+}
+
+function visualLineMove(e: HTMLElement, delta: number): boolean {
+    if (!e || !lineSelections.has(e)) return false
+    const state = lineSelections.get(e)
+    const count = e.isContentEditable ? editorBlocks(e).length :
+        applyToElem(e, input => lineStarts(input.value).length)
+    state.focus = Math.max(0, Math.min(count - 1, state.focus + delta))
+    return renderLineSelection(e)
+}
+
+export const visual_line_next = (e: HTMLElement) => visualLineMove(e, 1)
+export const visual_line_previous = (e: HTMLElement) => visualLineMove(e, -1)
+
+/** Swap the active linewise endpoint without changing the selected lines. */
+export function visual_line_swap_ends(e: HTMLElement): boolean {
+    const state = e && lineSelections.get(e)
+    if (!state) return false
+    if (state.anchor === state.focus) state.reversed = !state.reversed
+    else {
+        const anchor = state.anchor
+        state.anchor = state.focus
+        state.focus = anchor
+        state.reversed = false
+    }
+    return renderLineSelection(e)
+}
 
 /**
  * Behaves like readline's [forward_word](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC12). Moves the caret one word to the right, with words being defined by the wordpattern setting.
@@ -464,6 +1361,658 @@ export const backward_word = wrap_input(
         return [null, boundaries[0], null]
     },
 )
+
+// Vim's lowercase word: letters/digits/underscore or a punctuation run.
+// Zero-width placeholders that editors manage themselves (ProseMirror's
+// Firefox hack after trailing hard breaks) act as separators: deleting them
+// makes the editor's DOM diverge from its model.
+function vimWordClass(char: string): number {
+    if (char === "\u200b" || /\s/.test(char)) return 0
+    return /[\p{L}\p{M}\p{N}_]/u.test(char) ? 1 : 2
+}
+
+function vim_word_native(
+    e: HTMLElement,
+    direction: "forward" | "backward",
+    plain: (e: HTMLElement) => boolean,
+): boolean {
+    if (!e?.isContentEditable) return plain(e)
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.anchorNode || !e.contains(selection.anchorNode)) return false
+    if (!selection.isCollapsed) {
+        const range = selection.getRangeAt(0)
+        selection.collapse(range.startContainer, range.startOffset)
+    }
+    const initialNode = selection.anchorNode
+    const initialOffset = selection.anchorOffset
+
+    const peek = (): { char: string; node: Node; offset: number } | null => {
+        const node = selection.anchorNode
+        const offset = selection.anchorOffset
+        selection.modify("extend", direction, "character")
+        const target = selection.focusNode
+        const targetOffset = selection.focusOffset
+        const moved =
+            target &&
+            e.contains(target) &&
+            (target !== node || selection.focusOffset !== offset)
+        const char = moved ? selection.toString() || "\n" : null
+        selection.setBaseAndExtent(node, offset, node, offset)
+        return char === null ? null : { char, node: target, offset: targetOffset }
+    }
+
+    const step = (next: { node: Node; offset: number }): boolean => {
+        const node = selection.anchorNode
+        const offset = selection.anchorOffset
+        selection.modify("move", direction, "character")
+        if (
+            !selection.anchorNode ||
+            !e.contains(selection.anchorNode) ||
+            (selection.anchorNode === node && selection.anchorOffset === offset)
+        ) {
+            if (
+                e.contains(next.node) &&
+                (next.node !== node || next.offset !== offset)
+            ) {
+                const boundary =
+                    next.node !== node && next.node.nodeType === 3
+                        ? direction === "forward" ? 0 : next.node.textContent.length
+                        : next.offset
+                selection.setBaseAndExtent(next.node, boundary, next.node, boundary)
+                return true
+            }
+            selection.setBaseAndExtent(node, offset, node, offset)
+            return false
+        }
+        if (
+            selection.anchorNode !== node &&
+            selection.anchorNode.nodeType === 3
+        ) {
+            const target = selection.anchorNode
+            const boundary = direction === "forward" ? 0 : target.textContent.length
+            selection.setBaseAndExtent(target, boundary, target, boundary)
+        }
+        return true
+    }
+
+    if (direction === "forward") {
+        let next = peek()
+        const kind = next ? vimWordClass(next.char) : 0
+        if (kind !== 0)
+            while (next && vimWordClass(next.char) === kind && step(next))
+                next = peek()
+        while (next && vimWordClass(next.char) === 0 && step(next))
+            next = peek()
+        if (
+            next &&
+            vimWordClass(next.char) !== 0 &&
+            next.node !== selection.anchorNode &&
+            next.node.nodeType === 3
+        )
+            selection.setBaseAndExtent(next.node, 0, next.node, 0)
+    } else {
+        let next = peek()
+        while (next && vimWordClass(next.char) === 0 && step(next)) next = peek()
+        if (!next) {
+            selection.setBaseAndExtent(
+                initialNode,
+                initialOffset,
+                initialNode,
+                initialOffset,
+            )
+            // A soft-wrap boundary can change visual caret position without
+            // changing the DOM offset, so use rendered text in that case.
+            return plain(e)
+        } else {
+            const kind = vimWordClass(next.char)
+            while (next && vimWordClass(next.char) === kind && step(next)) next = peek()
+        }
+    }
+    return true
+}
+
+function vimWordTarget(text: string, start: number, direction: "forward" | "backward"): number {
+    if (direction === "backward") {
+        let position = start - 1
+        while (position >= 0 && vimWordClass(text[position]) === 0) position--
+        if (position < 0) return start
+        const kind = vimWordClass(text[position])
+        while (position > 0 && vimWordClass(text[position - 1]) === kind) position--
+        return position
+    }
+    let position = start
+    if (position < text.length) {
+        const kind = vimWordClass(text[position])
+        while (
+            kind !== 0 &&
+            position < text.length &&
+            vimWordClass(text[position]) === kind
+        )
+            position++
+    }
+    while (position < text.length && vimWordClass(text[position]) === 0)
+        position++
+    return position
+}
+
+/** Move to the start of the next word, as in Vim's `w`. */
+const vim_forward_word_plain = wrap_input((text, start) => [
+    null, vimWordTarget(text, start, "forward"), null,
+])
+
+/** Move to the start of this or the preceding word, as in Vim's `b`. */
+const vim_backward_word_plain = wrap_input((text, start) => [
+    null, vimWordTarget(text, start, "backward"), null,
+])
+
+export const vim_forward_word = (e: HTMLElement) =>
+    vim_word_native(e, "forward", vim_forward_word_plain)
+
+export const vim_backward_word = (e: HTMLElement) =>
+    vim_word_native(e, "backward", vim_backward_word_plain)
+
+function visualWord(e: HTMLElement, direction: "forward" | "backward"): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode ||
+            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+        selection.collapse(focusNode, focusOffset)
+        const plain = direction === "forward" ? vim_forward_word_plain : vim_backward_word_plain
+        if (!vim_word_native(e, direction, plain)) {
+            selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+            return false
+        }
+        selection.setBaseAndExtent(anchorNode, anchorOffset,
+            selection.anchorNode, selection.anchorOffset)
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart
+        const focus = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const target = vimWordTarget(input.value, focus, direction)
+        input.setSelectionRange(Math.min(anchor, target), Math.max(anchor, target),
+            target < anchor ? "backward" : "forward")
+        return true
+    })
+}
+
+export const visual_forward_word = (e: HTMLElement) => visualWord(e, "forward")
+export const visual_backward_word = (e: HTMLElement) => visualWord(e, "backward")
+
+/** Delete the current editor visual selection without rewriting surrounding markup. */
+export function visual_delete(e: HTMLElement): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode || selection.isCollapsed ||
+            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
+        return e.ownerDocument.execCommand("insertText", false, "")
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return false
+        return input.ownerDocument.execCommand("insertText", false, "")
+    })
+}
+
+/** Read the selected editor text for a clipboard yank without changing it. */
+export function visual_yank(e: HTMLElement): string | null {
+    if (!e) return null
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode || selection.isCollapsed ||
+            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return null
+        return selection.toString() || null
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return null
+        return input.value.slice(input.selectionStart, input.selectionEnd) || null
+    })
+}
+
+/** Delete a characterwise selection before returning to insert mode. */
+export const visual_change = visual_delete
+
+/** Keep the selected rich-text block in place so replacement text stays in it. */
+export function visual_line_change(e: HTMLElement): boolean {
+    if (!e) return false
+    if (!e.isContentEditable) return visual_delete(e)
+    const state = lineSelections.get(e)
+    if (!state || state.anchor !== state.focus) return false
+    const block = editorBlocks(e)[state.anchor]
+    const selection = e.ownerDocument.getSelection()
+    if (!block || !selection?.anchorNode || !e.contains(selection.anchorNode)) return false
+    selection.selectAllChildren(block)
+    return e.ownerDocument.execCommand("insertText", false, "")
+}
+
+/** Copy complete selected editor lines, with a trailing newline for linewise paste. */
+export function visual_line_yank(e: HTMLElement): string | null {
+    const state = e && lineSelections.get(e)
+    if (!state) return null
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode) return null
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+        const blocks = editorBlocks(e)
+        const lines: string[] = []
+        for (let i = Math.min(state.anchor, state.focus); i <= Math.max(state.anchor, state.focus); i++) {
+            selection.selectAllChildren(blocks[i])
+            lines.push(selection.toString().replace(/\n$/, "") + "\n")
+        }
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+        return lines.join("")
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return null
+        return input.value.slice(input.selectionStart, input.selectionEnd).replace(/\n?$/, "\n")
+    })
+}
+
+/** Copy the logical line containing the caret, including its newline. */
+function yankWholeLine(e: HTMLElement): string | null {
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+        const node = focusNode === e
+            ? e.childNodes[focusOffset] || e.childNodes[focusOffset - 1]
+            : focusNode
+        const block = editorBlocks(e).find(block => block === node || block.contains(node))
+        if (!block) return null
+        selection.selectAllChildren(block)
+        const text = selection.toString().replace(/\n$/, "") + "\n"
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+        return text
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (input.selectionStart === null) return null
+        const start = input.value.lastIndexOf("\n", input.selectionStart - 1) + 1
+        const newline = input.value.indexOf("\n", start)
+        return input.value.slice(start, newline < 0 ? input.value.length : newline) + "\n"
+    })
+}
+
+/** Copy from the caret to the logical line end, without its newline. */
+export function yank_to_line_end(e: HTMLElement): string | null {
+    if (!e) return null
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+        const node = focusNode === e
+            ? e.childNodes[focusOffset] || e.childNodes[focusOffset - 1]
+            : focusNode
+        const block = editorBlocks(e).find(block => block === node || block.contains(node))
+        if (!block) return null
+        selection.setBaseAndExtent(focusNode, focusOffset, block, block.childNodes.length)
+        let text = selection.toString()
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+        while (text.endsWith(placeholderChar)) text = text.slice(0, -1)
+        return text || null
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (input.selectionStart === null) return null
+        const newline = input.value.indexOf("\n", input.selectionStart)
+        return input.value.slice(input.selectionStart, newline < 0 ? input.value.length : newline) || null
+    })
+}
+
+const editorOperators = new WeakMap<HTMLElement, "d" | "c" | "y">()
+
+/** Begin an opt-in editor operator, completed by a motion or text object. */
+export function operator_start(e: HTMLElement, operator?: string): boolean {
+    if (!e || (operator !== "d" && operator !== "c" && operator !== "y")) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !e.contains(selection.anchorNode) || !selection.isCollapsed)
+            return false
+    } else if (!applyToElem(e, input =>
+        (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) &&
+        input.selectionStart !== null && input.selectionStart === input.selectionEnd)) {
+        return false
+    }
+    editorOperators.set(e, operator)
+    return true
+}
+
+/** Cancel a pending operator without editing the field. */
+export function operator_cancel(e: HTMLElement): boolean {
+    if (e) editorOperators.delete(e)
+    return true
+}
+
+function changeWordTarget(text: string, start: number): number {
+    let end = vimWordTarget(text, start, "forward")
+    if (start >= text.length || vimWordClass(text[start]) === 0) return end
+    while (end > start && vimWordClass(text[end - 1]) === 0) end--
+    return end
+}
+
+function selectChangeWord(e: HTMLElement): boolean {
+    if (e.isContentEditable) {
+        const [text, start] = getContentEditableValues(e)
+        if (text === null) return false
+        const end = changeWordTarget(text, start)
+        if (end === start) return false
+        setContentEditableValues(e, null, start, end)
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const start = input.selectionStart
+        const end = changeWordTarget(input.value, start)
+        if (end === start) return false
+        input.setSelectionRange(start, end)
+        return true
+    })
+}
+
+interface YankResult {
+    operator: "y"
+    text: string
+    linewise: boolean
+}
+
+/** Apply the pending operator to a Vim motion or text object. */
+export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | YankResult | null {
+    const operator = e && editorOperators.get(e)
+    if (!operator) return null
+    if (operator === "y" && motion === "line") {
+        const text = yankWholeLine(e)
+        if (text === null) return null
+        editorOperators.delete(e)
+        return { operator: "y", text, linewise: true }
+    }
+    if (operator === "d" && motion === "line") {
+        editorOperators.delete(e)
+        return delete_line(e) ? "d" : null
+    }
+    if (operator === "c" && motion === "line") return null
+    const selection = e.isContentEditable ? e.ownerDocument.getSelection() : null
+    const originalNode = selection?.anchorNode
+    const originalOffset = selection?.anchorOffset
+    const originalPosition = selection ? null : applyToElem(e, input => input.selectionStart)
+    const selected = operator === "c" && motion === "w" ? selectChangeWord(e)
+        : motion === "w" ? visualWord(e, "forward")
+        : motion === "b" ? visualWord(e, "backward")
+        : motion === "inside_parens" ? visualTextObject(e, parenPair, false)
+        : motion === "around_parens" ? visualTextObject(e, parenPair, true)
+        : motion === "inside_quotes" ? visualTextObject(e, quotePair, false)
+        : motion === "around_quotes" ? visualTextObject(e, quotePair, true)
+        : motion === "inside_word" ? visual_inside_word(e)
+        : motion === "around_word" ? visual_around_word(e)
+        : motion === "inside_big_word" ? visual_inside_big_word(e)
+        : motion === "around_big_word" ? visual_around_big_word(e)
+        : motion && vimMotions.has(motion) ? visual_motion(e, motion)
+        : false
+    if (!selected) return null
+    if (operator === "y") {
+        const text = visual_yank(e)
+        if (selection && originalNode)
+            selection.setBaseAndExtent(originalNode, originalOffset, originalNode, originalOffset)
+        else if (originalPosition !== null)
+            applyToElem(e, input => input.setSelectionRange(originalPosition, originalPosition))
+        if (text === null) return null
+        editorOperators.delete(e)
+        return { operator: "y", text, linewise: false }
+    }
+    if (!visual_delete(e)) return null
+    editorOperators.delete(e)
+    return operator
+}
+
+/** Use the focused editor's native undo history. */
+export function undo(e: HTMLElement): boolean {
+    if (!e || (e !== e.ownerDocument.activeElement && !e.contains(e.ownerDocument.activeElement)))
+        return false
+    return e.ownerDocument.execCommand("undo")
+}
+
+/** Reapply an edit from the focused editor's native undo history. */
+export function redo(e: HTMLElement): boolean {
+    if (!e || (e !== e.ownerDocument.activeElement && !e.contains(e.ownerDocument.activeElement)))
+        return false
+    return e.ownerDocument.execCommand("redo")
+}
+
+function dispatchSyntheticKey(e: HTMLElement, key: string): boolean {
+    const focus = e.ownerDocument.activeElement
+    const target = focus && (focus === e || e.contains(focus)) ? focus : e
+    const event = new KeyboardEvent("keydown", {
+        key,
+        code: key,
+        bubbles: true,
+        cancelable: true,
+    })
+    // A canceling handler, such as Jira's editor, has taken responsibility for
+    // the edit. Otherwise the page ignored it and the native path remains.
+    return !target.dispatchEvent(event)
+}
+
+function blockBoundary(block: HTMLElement, after: boolean): [Node, number] {
+    const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    let first: Text | null = null
+    let last: Text | null = null
+    while (walker.nextNode()) {
+        const text = walker.currentNode as Text
+        if (!text.length || isPlaceholderText(text)) continue
+        first = first || text
+        last = text
+    }
+    if (after)
+        return last ? [last, last.length] : [block, block.childNodes.length]
+    return first ? [first, 0] : [block, 0]
+}
+
+/** Zero-width placeholder that rich editors insert and manage themselves,
+ * e.g. ProseMirror's caret hack after a trailing hard break in Firefox.
+ * Editing it desynchronizes the editor's DOM from its internal model. */
+const placeholderChar = "\u200b"
+
+function isPlaceholderText(node: Text): boolean {
+    return node.textContent === placeholderChar
+}
+
+function lastEditorBlock(container: HTMLElement): HTMLElement {
+    const blocks = editorBlocks(container)
+    return blocks[blocks.length - 1] || container
+}
+
+function firstEditorBlock(container: HTMLElement): HTMLElement {
+    const blocks = editorBlocks(container)
+    return blocks[0] || container
+}
+
+/** Range end for deleting a whole unit. Text end when the unit ends with
+ * text: Firefox strips neighboring whitespace at element-level delete
+ * endpoints. Element end after trailing hard breaks and editor placeholders
+ * so they are removed with the unit instead of leaking into the block above. */
+function unitContentEnd(unit: HTMLElement): [Node, number] {
+    const [node, offset] = blockBoundary(unit, true)
+    return node !== unit && node === unit.lastChild
+        ? [node, offset]
+        : [unit, unit.childNodes.length]
+}
+
+/**
+ * The line immediately above a block, but only when pressing Enter at its end
+ * will create a new line in the same context. Reaching from a paragraph into
+ * the end of a preceding list or table would create the wrong kind of block.
+ */
+function previousLineBlock(e: HTMLElement, block: HTMLElement): HTMLElement | null {
+    const listItem = block.closest("li")
+    if (listItem && listItem !== e) {
+        const previousItem = listItem.previousElementSibling
+        return previousItem?.tagName === "LI" ? lastEditorBlock(previousItem as HTMLElement) : null
+    }
+    const blocks = editorBlocks(e)
+    const index = blocks.indexOf(block)
+    if (index <= 0) return null
+    const previous = blocks[index - 1]
+    if (previous.closest("li,table")) return null
+    return previous
+}
+
+function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const original = [
+            selection.anchorNode,
+            selection.anchorOffset,
+            selection.focusNode,
+            selection.focusOffset,
+        ] as const
+        const node = selection.focusNode === e
+            ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
+            : selection.focusNode
+        const block = editorBlocks(e).find(block => block === node || block.contains(node))
+        if (!block) return false
+        const previous = before ? previousLineBlock(e, block) : null
+        return (async () => {
+            // Pages such as Jira keep their own editor caret and update it from
+            // selectionchange events, not directly from the DOM selection.
+            // Move inside text, yield one page turn, then give them the key.
+            // For O/P, enter at the end of the line above: native Enter then
+            // leaves the page's caret in the new line without needing a
+            // synthetic ArrowUp.
+            const target = previous || block
+            const [boundaryNode, boundaryOffset] =
+                blockBoundary(target, previous ? true : !before)
+            selection.setBaseAndExtent(boundaryNode, boundaryOffset, boundaryNode, boundaryOffset)
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+            if (!selection.focusNode || !e.contains(selection.focusNode)) {
+                selection.setBaseAndExtent(...original)
+                return false
+            }
+            const html = e.innerHTML
+            const cancelled = dispatchSyntheticKey(e, "Enter")
+            if (!cancelled) await new Promise<void>(resolve => setTimeout(resolve, 0))
+            if (cancelled || e.innerHTML !== html) {
+                if (before && !previous) {
+                    // There is no preceding line to split, so Enter at the
+                    // start leaves the caret here. Wait for the page to commit
+                    // the Enter caret before asking it to move up.
+                    await new Promise<void>(resolve => setTimeout(resolve, 0))
+                    const focus = selection.focusNode
+                    const caretBlock = focus
+                        ? editorBlocks(e).find(candidate =>
+                            candidate === focus || candidate.contains(focus))
+                        : null
+                    if (caretBlock?.textContent.trim()) {
+                        dispatchSyntheticKey(e, "ArrowUp")
+                        // Let the page commit the ArrowUp caret before a
+                        // caller inserts the pasted text.
+                        await new Promise<void>(resolve => setTimeout(resolve, 0))
+                    }
+                }
+                return true
+            }
+            // Splitting a nested block would flatten lists or tables. Leave
+            // those to editor-aware pages and decline here if ignored.
+            if (block.parentNode !== e) {
+                selection.setBaseAndExtent(...original)
+                return false
+            }
+            const oldNext = block.nextElementSibling
+            const blockCount = e.children.length
+            const offset = before ? 0 : block.childNodes.length
+            selection.setBaseAndExtent(block, offset, block, offset)
+            if (!e.ownerDocument.execCommand("insertParagraph")) return false
+            const inserted = before ? block : block.nextElementSibling
+            if (!inserted || inserted.parentNode !== e ||
+                e.children.length !== blockCount + 1 || block.nextElementSibling === oldNext) {
+                e.ownerDocument.execCommand("undo")
+                return false
+            }
+            selection.setBaseAndExtent(inserted, 0, inserted, 0)
+            return true
+        })()
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLTextAreaElement) || input.selectionStart === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const lineStart = input.value.lastIndexOf("\n", caret - 1) + 1
+        const newline = input.value.indexOf("\n", caret)
+        const position = before ? lineStart : newline < 0 ? input.value.length : newline
+        input.setSelectionRange(position, position)
+        if (!input.ownerDocument.execCommand("insertText", false, "\n")) return false
+        input.setSelectionRange(position + (before ? 0 : 1), position + (before ? 0 : 1))
+        return true
+    })
+}
+
+/** Open a new logical line below the current line and enter insert mode. */
+export const open_below = (e: HTMLElement) => openLine(e, false)
+
+/** Open a new logical line above the current line and enter insert mode. */
+export const open_above = (e: HTMLElement) => openLine(e, true)
+
+async function putRichLinewise(e: HTMLElement, text: string, before: boolean): Promise<boolean> {
+    const lines = text.replace(/\n$/, "").split("\n")
+    if (!await openLine(e, before)) return false
+    for (let i = 0; i < lines.length; i++) {
+        if (i > 0 && !await openLine(e, false)) return false
+        if (lines[i] &&
+            !e.ownerDocument.execCommand("insertText", false, lines[i])) return false
+    }
+    return true
+}
+
+function put(e: HTMLElement, text?: string, linewise = false, before = false): boolean | Promise<boolean> {
+    if (!e || text === undefined) return false
+    if (e.isContentEditable) {
+        if (linewise) return putRichLinewise(e, text, before)
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        selection.collapse(selection.focusNode, selection.focusOffset)
+        if (!before) {
+            const node = selection.anchorNode
+            const offset = selection.anchorOffset
+            selection.modify("move", "forward", "character")
+            if (!selection.anchorNode || !e.contains(selection.anchorNode))
+                selection.setBaseAndExtent(node, offset, node, offset)
+        }
+        return e.ownerDocument.execCommand("insertText", false, text)
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        let position = caret
+        let insertion = text
+        if (linewise) {
+            const lineStart = input.value.lastIndexOf("\n", caret - 1) + 1
+            const newline = input.value.indexOf("\n", caret)
+            position = before ? lineStart : newline < 0 ? input.value.length : newline + 1
+            if (!before && newline < 0) insertion = "\n" + text.replace(/\n$/, "")
+        } else if (!before) {
+            const newline = input.value.indexOf("\n", caret)
+            position = Math.min(caret + 1, newline < 0 ? input.value.length : newline)
+        }
+        input.setSelectionRange(position, position)
+        return input.ownerDocument.execCommand("insertText", false, insertion)
+    })
+}
+
+/** Paste the unnamed register after the caret or below its line. */
+export const put_after = (e: HTMLElement, text?: string, linewise?: boolean) =>
+    put(e, text, linewise, false)
+
+/** Paste the unnamed register before the caret or above its line. */
+export const put_before = (e: HTMLElement, text?: string, linewise?: boolean) =>
+    put(e, text, linewise, true)
 
 /**
  * Insert text in the current input.

@@ -97,8 +97,9 @@ export function setContentEditableValues(e, text, start, end) {
     if (start !== null) {
         if (end === null) end = start
         // Rendered offsets include line breaks and collapsed whitespace.
-        const position = (offset: number): [Node, number] => {
+        const position = (offset: number, preferNext = false): [Node, number] => {
             if (offset <= 0) return [e, 0]
+            let boundary: [Node, number] | null = null
             const find = (node: Node): [Node, number] | null => {
                 const size =
                     node.nodeType === 3
@@ -115,14 +116,21 @@ export function setContentEditableValues(e, text, start, end) {
                         if (found) return found
                     }
                     selection.setBaseAndExtent(e, 0, node, i)
-                    if (selection.toString().length >= offset) return [node, i]
+                    // At a boundary, start inside the next text node, not the previous style.
+                    const length = selection.toString().length
+                    if (length > offset) return boundary || [node, i]
+                    if (length === offset) {
+                        if (!preferNext || (node.nodeType === 3 && i < size))
+                            return [node, i]
+                        boundary = [node, i]
+                    }
                 }
                 return null
             }
-            return find(e) || [e, e.childNodes.length]
+            return find(e) || boundary || [e, e.childNodes.length]
         }
         const range = document.createRange()
-        range.setStart(...position(start))
+        range.setStart(...position(start, true))
         if (end !== start) range.setEnd(...position(end))
         selection.removeAllRanges()
         selection.addRange(range)
