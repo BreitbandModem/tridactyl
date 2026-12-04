@@ -275,9 +275,9 @@ Each step is independently shippable and leaves the local suite green.
    `editorvisualline`, where every unmapped key is blocked. Exits now
    fire when the finishing command runs, succeeded or not; entries stay
    success-gated, and a failed `operator_apply` consumes the pending
-   operator, as Vim cancels an operator whose motion fails.
-   `visual_line_delete` was missing from the transition table entirely,
-   so `Vd` stranded even on success. (b) `cc` was never wired: `c` was
+   operator, as Vim cancels an operator whose motion fails. Linewise `Vd`
+   exits through `visual_delete`, so it stranded only when the deletion
+   itself failed — the same gate. (b) `cc` was never wired: `c` was
    absent from the operator maps, so the second `c` was unmapped and
    nothing could ever exit the mode — the reliable repro. `cc` is now
    implemented as `Vc`'s edit (empty the caret's block, keep the block so
