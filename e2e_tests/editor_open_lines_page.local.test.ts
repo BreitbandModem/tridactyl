@@ -11,12 +11,14 @@ const server = createServer((_request, response) => {
     response.end(`<!doctype html>
         <div contenteditable="true" id="rich"><p><strong>alpha</strong></p><ul><li><p>item</p></li></ul></div>
         <div contenteditable="true" id="plainRich"><p>one</p><p>two</p></div>
+        <div contenteditable="true" id="pmRich"><p>press</p><ul><li><p>rows</p></li><li><p>hem</p></li></ul></div>
         <textarea id="source"></textarea>
         <script>
             window.enterCount = 0
-            const editors = ["rich", "plainRich"].map(id => document.getElementById(id))
+            const editors = ["rich", "plainRich", "pmRich"].map(id => document.getElementById(id))
             // Emulate an editor that reads its caret from selectionchange events
-            // rather than directly from the DOM at keydown time.
+            // rather than directly from the DOM at keydown time, and that - like
+            // every real editor - ignores synthetic arrow keys.
             window.pageCaret = null
             window.pageEditor = null
             document.addEventListener("selectionchange", () => {
@@ -31,26 +33,26 @@ const server = createServer((_request, response) => {
             })
             for (const editor of editors) editor.addEventListener("keydown", event => {
                 if (!window.pageCaret || window.pageEditor !== editor) return
+                if (event.key !== "Enter") return
                 const selection = document.getSelection()
                 const node = window.pageCaret.node
                 const element = node.nodeType === 1 ? node : node.parentElement
                 const block = element.closest("p,li,h1,h2,h3,h4,h5,h6,div,pre,blockquote")
-                if (event.key === "ArrowUp") {
-                    event.preventDefault()
-                    const all = [...editor.querySelectorAll("p")]
-                    const previous = block.previousElementSibling || all[all.indexOf(block) - 1]
-                    if (previous) {
-                        const target = previous.matches("p") ? previous : previous.querySelector("p") || previous
-                        selection.setBaseAndExtent(target, 0, target, 0)
-                    }
-                    return
-                }
-                if (event.key !== "Enter") return
                 event.preventDefault()
                 window.enterCount++
                 const caret = document.createRange()
                 caret.setStart(window.pageCaret.node, window.pageCaret.offset)
                 caret.collapse(true)
+                // A ProseMirror-like editor splits list items as a whole:
+                // Enter at the start of an item opens an empty item above and
+                // leaves the caret with the text.
+                if (editor.id === "pmRich" && element.closest("li")) {
+                    const item = element.closest("li")
+                    const opened = item.cloneNode(false)
+                    opened.appendChild(document.createElement("p"))
+                    item.before(opened)
+                    return
+                }
                 const start = document.createRange()
                 start.selectNodeContents(block)
                 start.setEnd(caret.startContainer, caret.startOffset)
@@ -241,4 +243,28 @@ test("linewise P pastes into a new list-item block above", async () => {
     await driver.actions().sendKeys("P").perform()
     expect(await driver.executeScript<string[]>('return [...document.querySelectorAll("#rich li p")].map(p => p.textContent)'))
         .toEqual(["NEW", "item"])
+})
+
+test("linewise P above the first list item pastes into the empty item the page opened", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await driver.findElement(By.id("source")).click()
+    await driver.actions().sendKeys(Key.F8).perform()
+    await driver.executeScript(`
+        const source = document.getElementById("source")
+        source.value = "NEW"
+        source.setSelectionRange(0, 0)
+    `)
+    await driver.actions().sendKeys("y").perform()
+    await driver.actions().sendKeys("y").perform()
+    await driver.findElement(By.id("pmRich")).click()
+    await driver.actions().sendKeys(Key.F8).perform()
+    await driver.executeScript(`
+        const text = document.querySelector("#pmRich li p").firstChild
+        document.getSelection().setBaseAndExtent(text, 0, text, 0)
+    `)
+    await driver.actions().sendKeys("P").perform()
+    expect(await driver.executeScript<number>('return window.enterCount')).toBe(1)
+    expect(await driver.executeScript<string[]>('return [...document.querySelectorAll("#pmRich li")].map(li => li.textContent)'))
+        .toEqual(["NEW", "rows", "hem"])
 })
