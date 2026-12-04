@@ -234,14 +234,17 @@ Each step is independently shippable and leaves the local suite green.
 4. **Structural cleanup.** Part one **landed**: `caretBlock` extracted (five
    copies of the block-resolution pattern collapsed), `operator_apply`'s
    13-branch ternary chain became a dispatch table, and the content proxy's
-   mode-transition if/else chain became data. The file split
-   (`editor_text.ts` pure functions / `editor_dom.ts` block model /
-   `editor_commands.ts`) remains. **Reconsidered: keep `lineSelections`.**
-   Collapsing visual line mode into real selections requires mapping
-   boundary positions back to leaf-block indices, which is exactly the
-   off-by-one tangle the WeakMap exists to avoid; the state is mode-local,
-   render-free and cannot desync while unmapped keys are blocked. Not
-   worth the complexity.
+   mode-transition if/else chain became data. The file split **landed** as
+   three modules: `editor_text.ts` (383 lines, pure string functions, no DOM
+   — unit-testable), `editor_dom.ts` (505 lines, the block model and
+   page-delegation helpers), and `editor.ts` (1,437 lines, the command
+   surface: legacy readline + Vim commands), with the namespace importers
+   (`background/editor.ts`, `commandline_frame.ts`, `content/editor.ts`)
+   unchanged. **Reconsidered: keep `lineSelections`.** Collapsing visual line
+   mode into real selections requires mapping boundary positions back to
+   leaf-block indices, which is exactly the off-by-one tangle the WeakMap
+   exists to avoid; the state is mode-local, render-free and cannot desync
+   while unmapped keys are blocked. Not worth the complexity.
 5. **Optional Jira hardening:** **Landed** (the residual flakiness
    persisted after the perf work). `delete_line`, `delete_to_line_end` and
    `visual_delete` route rich deletions page-first through
