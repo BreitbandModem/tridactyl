@@ -220,12 +220,17 @@ Each step is independently shippable and leaves the local suite green.
    `{`/`}` measure at the timing floor (~5–25 ms at 100 lines, was ~110 ms of
    per-block global measurement). Guards pass; the only remaining rich paths
    through the global offset machinery are `%`, `cw` and the text objects.
-3. **Unify word/text-object engines on block-local text.** `w/b/e/iw/aw/iW/aW`
-   and visual/operator variants all run on `blockText`; `vim_word_native`
-   remains only as the move-by-word effector if we want native cluster
-   handling. Guard: `vim_word_*`, `editor_visual_words`,
-   `editor_operator_word_objects`, `editor_visual_text_objects`,
-   `editor_visual_quotes*`.
+3. **Unify word/text-object engines on block-local text.**
+   **Landed.** `iw/aw/iW/aW` and `cw` now compute on the caret's block text
+   (line-bounded, so block-local is exactly right). Quote/paren objects and
+   `%` need pairs that can span blocks, so they search a whole-editor raw
+   text built by `editorTextModel` — block texts joined by newlines, one
+   TreeWalker per block, zero selection renders — preserving the
+   cross-block curly-quote behavior. `cw` at 100 lines: 23 ms (was the
+   O(N²) path); `%` at the timing floor. `w/b` keep their DOM-peek effector;
+   only their rare document-edge fallback and the legacy readline commands
+   still touch the global offset machinery. Also fixed a test-infra race
+   (three clipboard helpers used `tri` right after navigation).
 4. **Structural cleanup.** Extract `caretBlock`; table for `operator_apply`;
    collapse `lineSelections` into real selections; proxy mode table; file split.
    No behavior change. Guard: the full suite.
