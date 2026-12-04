@@ -195,6 +195,55 @@ test("Escape and non-character keys cancel the capture", async () => {
     expect(await focus(driver)).toEqual(["alpha Beta gamma", 1])
 })
 
+test("f walks forward with ; and , keeps walking backward past the start", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "plain")
+    await driver.executeScript(`
+        const plain = document.getElementById("plain")
+        plain.value = "a.b.c.d.e.f"
+        plain.setSelectionRange(4, 4)
+        return true
+    `)
+    await driver.actions().sendKeys("f").perform()
+    await driver.sleep(60)
+    await driver.actions().sendKeys(".").perform()
+    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
+        .toEqual([5, 5])
+    await driver.actions().sendKeys(";").perform()
+    await driver.actions().sendKeys(";").perform()
+    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
+        .toEqual([9, 9])
+    // Every , continues backward, past the original starting point 4.
+    await driver.actions().sendKeys(",").perform()
+    await driver.actions().sendKeys(",").perform()
+    await driver.actions().sendKeys(",").perform()
+    await driver.actions().sendKeys(",").perform()
+    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
+        .toEqual([1, 1])
+})
+
+test("F walks backward with ; and , keeps walking forward past the start", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "plain")
+    await driver.executeScript(`
+        const plain = document.getElementById("plain")
+        plain.value = "a.b.c.d.e.f"
+        plain.setSelectionRange(6, 6)
+        return true
+    `)
+    await driver.actions().sendKeys("F").perform()
+    await driver.sleep(60)
+    await driver.actions().sendKeys(".").perform()
+    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
+        .toEqual([5, 5])
+    // Every , continues forward; the first already passes the original
+    // starting point 6.
+    await driver.actions().sendKeys(",").perform()
+    await driver.actions().sendKeys(",").perform()
+    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
+        .toEqual([9, 9])
+})
+
 test("find and replace work in textareas", async () => {
     const driver = await getDriver()
     await openEditor(driver, "plain")

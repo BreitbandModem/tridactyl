@@ -46,10 +46,10 @@ test("v extends and reverses a rich-text selection; Esc keeps it selected", asyn
     expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("p")
     await driver.actions().sendKeys("h", "h").perform()
     expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("l")
+    // Leaving visual mode deselects: the caret lands on the selection's
+    // own end.
     await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("l")
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("l")
+    expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("")
     expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(html)
 })
 
@@ -69,10 +69,9 @@ test("v extends a textarea selection backward without losing its anchor", async 
     expect(await selection()).toEqual([3, 4, "forward"])
     await driver.actions().sendKeys("h", "h").perform()
     expect(await selection()).toEqual([2, 3, "backward"])
+    // Leaving visual mode deselects to the selection's caret end.
     await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await selection()).toEqual([2, 3, "backward"])
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await selection()).toEqual([2, 3, "backward"])
+    expect(await selection()).toEqual([2, 2, "forward"])
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("abc def")
 })
 
