@@ -48,6 +48,9 @@ bind --mode=input p text.put_after
 bind --mode=input P text.put_before
 bind --mode=input x text.delete_under_caret
 bind --mode=input D text.delete_to_line_end
+# C is D plus insert mode; composite awaits the deletion, so the mode
+# switches only once the caret is where the replacement text goes.
+bind --mode=input C composite text.delete_to_line_end ; mode insert
 bind --mode=input o text.open_below
 bind --mode=input O text.open_above
 # Rich-text o/O and linewise p/P first give the page's editor its own Enter, so
