@@ -276,6 +276,7 @@ export class default_config {
         "<C-u>": "text.visual_motion half_page_up",
         "<C-d>": "text.visual_motion half_page_down",
         d: "text.visual_delete",
+        x: "text.visual_delete",
         c: "text.visual_change",
         y: "text.visual_yank",
         "i\"": "text.visual_inside_quotes",
@@ -296,6 +297,7 @@ export class default_config {
         k: "text.visual_line_previous",
         o: "text.visual_line_swap_ends",
         d: "text.visual_delete",
+        x: "text.visual_delete",
         c: "text.visual_line_change",
         y: "text.visual_line_yank",
     }

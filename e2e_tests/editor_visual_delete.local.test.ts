@@ -99,3 +99,38 @@ test("linewise d removes a complete textarea line, including its newline", async
     expect(await driver.executeScript<boolean>('return document.execCommand("undo")')).toBe(true)
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("one\ntwo\nthree")
 })
+
+test("visual x removes the selection like d and Undo restores it", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    const before = await driver.executeScript<string>(`
+        const editor = document.getElementById("rich")
+        const text = editor.querySelector("strong").firstChild
+        document.getSelection().setBaseAndExtent(text, 5, text, 5)
+        return editor.innerHTML
+    `)
+    await driver.actions().sendKeys("v").perform()
+    await driver.actions().sendKeys("h", "h", "h", "h", "h").perform()
+    await driver.actions().sendKeys("x").perform()
+    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML'))
+        .toBe('<h2>Title</h2><p><strong><br></strong></p><p><em>omega</em></p>')
+    expect(await driver.executeScript<boolean>('return document.execCommand("undo")')).toBe(true)
+    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(before)
+})
+
+test("linewise x removes one rich-text block and Undo restores its markup", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    const before = await driver.executeScript<string>(`
+        const editor = document.getElementById("rich")
+        const text = editor.querySelector("strong").firstChild
+        document.getSelection().setBaseAndExtent(text, 2, text, 2)
+        return editor.innerHTML
+    `)
+    await driver.actions().sendKeys("V").perform()
+    await driver.actions().sendKeys("x").perform()
+    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML'))
+        .toBe('<h2>Title</h2><p><em>omega</em></p>')
+    expect(await driver.executeScript<boolean>('return document.execCommand("undo")')).toBe(true)
+    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(before)
+})
