@@ -895,16 +895,21 @@ function buildBlockText(
     return { text, segments, caretTextOffset }
 }
 
-/** The caret as its block, that block's raw text and the offset within it. */
-function blockCaret(e: HTMLElement): BlockCaretModel | null {
+/** The leaf block containing the caret's focus, or null. */
+function caretBlock(e: HTMLElement): HTMLElement | null {
     const selection = e.ownerDocument.getSelection()
     if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
     const node = selection.focusNode === e
         ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
         : selection.focusNode
-    const block = editorBlocks(e).find(candidate =>
-        candidate === node || candidate.contains(node))
-    if (!block) return null
+    return editorBlocks(e).find(block => block === node || block.contains(node)) || null
+}
+
+/** The caret as its block, that block's raw text and the offset within it. */
+function blockCaret(e: HTMLElement): BlockCaretModel | null {
+    const selection = e.ownerDocument.getSelection()
+    const block = caretBlock(e)
+    if (!block || !selection?.focusNode) return null
     const model = buildBlockText(block, {
         node: selection.focusNode,
         offset: selection.focusOffset,
@@ -1280,11 +1285,7 @@ export function delete_line(e: HTMLElement): boolean {
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const node = selection.focusNode === e
-            ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
-            : selection.focusNode
-        const block = editorBlocks(e).find(candidate =>
-            candidate === node || candidate.contains(node))
+        const block = caretBlock(e)
         if (!block) return false
         const unit = lineUnit(block)
         const previous = unit.previousElementSibling as HTMLElement | null
@@ -1630,13 +1631,9 @@ export function visual_line_start(e: HTMLElement): boolean {
     if (!e) return false
     let index = 0
     if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const node = selection.focusNode === e
-            ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
-            : selection.focusNode
-        index = editorBlocks(e).findIndex(block => block === node || block.contains(node))
-        if (index < 0) return false
+        const block = caretBlock(e)
+        if (!block) return false
+        index = editorBlocks(e).indexOf(block)
     } else {
         index = applyToElem(e, input => {
             if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return -1
@@ -1956,10 +1953,7 @@ function yankWholeLine(e: HTMLElement): string | null {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
         const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
-        const node = focusNode === e
-            ? e.childNodes[focusOffset] || e.childNodes[focusOffset - 1]
-            : focusNode
-        const block = editorBlocks(e).find(block => block === node || block.contains(node))
+        const block = caretBlock(e)
         if (!block) return null
         selection.selectAllChildren(block)
         const text = selection.toString().replace(/\n$/, "") + "\n"
@@ -2053,37 +2047,46 @@ interface YankResult {
     linewise: boolean
 }
 
+/** Motion and text-object selectors for the operator dispatcher. */
+const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
+    w: e => visualWord(e, "forward"),
+    b: e => visualWord(e, "backward"),
+    inside_parens: e => visualTextObject(e, parenPair, false),
+    around_parens: e => visualTextObject(e, parenPair, true),
+    inside_quotes: e => visualTextObject(e, quotePair, false),
+    around_quotes: e => visualTextObject(e, quotePair, true),
+    inside_word: visual_inside_word,
+    around_word: visual_around_word,
+    inside_big_word: visual_inside_big_word,
+    around_big_word: visual_around_big_word,
+}
+
 /** Apply the pending operator to a Vim motion or text object. */
 export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | YankResult | null {
     const operator = e && editorOperators.get(e)
     if (!operator) return null
-    if (operator === "y" && motion === "line") {
-        const text = yankWholeLine(e)
-        if (text === null) return null
-        editorOperators.delete(e)
-        return { operator: "y", text, linewise: true }
+    if (motion === "line") {
+        if (operator === "y") {
+            const text = yankWholeLine(e)
+            if (text === null) return null
+            editorOperators.delete(e)
+            return { operator: "y", text, linewise: true }
+        }
+        if (operator === "d") {
+            editorOperators.delete(e)
+            return delete_line(e) ? "d" : null
+        }
+        return null
     }
-    if (operator === "d" && motion === "line") {
-        editorOperators.delete(e)
-        return delete_line(e) ? "d" : null
-    }
-    if (operator === "c" && motion === "line") return null
     const selection = e.isContentEditable ? e.ownerDocument.getSelection() : null
     const originalNode = selection?.anchorNode
     const originalOffset = selection?.anchorOffset
     const originalPosition = selection ? null : applyToElem(e, input => input.selectionStart)
-    const selected = operator === "c" && motion === "w" ? selectChangeWord(e)
-        : motion === "w" ? visualWord(e, "forward")
-        : motion === "b" ? visualWord(e, "backward")
-        : motion === "inside_parens" ? visualTextObject(e, parenPair, false)
-        : motion === "around_parens" ? visualTextObject(e, parenPair, true)
-        : motion === "inside_quotes" ? visualTextObject(e, quotePair, false)
-        : motion === "around_quotes" ? visualTextObject(e, quotePair, true)
-        : motion === "inside_word" ? visual_inside_word(e)
-        : motion === "around_word" ? visual_around_word(e)
-        : motion === "inside_big_word" ? visual_inside_big_word(e)
-        : motion === "around_big_word" ? visual_around_big_word(e)
-        : motion && vimMotions.has(motion) ? visual_motion(e, motion)
+    // cw keeps trailing whitespace out of the selection, unlike dw.
+    const selected = operator === "c" && motion === "w"
+        ? selectChangeWord(e)
+        : motion ? operatorMotions[motion]?.(e) ??
+            (vimMotions.has(motion) ? visual_motion(e, motion) : false)
         : false
     if (!selected) return null
     if (operator === "y") {
@@ -2204,10 +2207,7 @@ function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
             selection.focusNode,
             selection.focusOffset,
         ] as const
-        const node = selection.focusNode === e
-            ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
-            : selection.focusNode
-        const block = editorBlocks(e).find(block => block === node || block.contains(node))
+        const block = caretBlock(e)
         if (!block) return false
         const previous = before ? previousLineBlock(e, block) : null
         return (async () => {
