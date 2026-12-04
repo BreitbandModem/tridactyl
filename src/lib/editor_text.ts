@@ -310,6 +310,12 @@ export function quotePair(text: string, caret: number, quote = "\""): TextPair |
         } else if (curly !== null) {
             pairs.push([curly, i])
             curly = null
+        } else {
+            // A close-shaped quote with none open is a misdirected
+            // opener: smart quotes guess direction, and a quote typed
+            // after a word character becomes ”/’ - Jira turns i"abc"
+            // into i”abc”, whose only pair starts at the ”.
+            curly = i
         }
     }
 
@@ -323,6 +329,28 @@ export function parenPair(text: string, caret: number): TextPair | null {
         if ((text[i] !== "(" && text[i] !== ")") || escapedAt(text, i)) continue
         if (text[i] === "(") openings.push(i)
         else if (openings.length) pairs.push([openings.pop(), i])
+    }
+    return closestPair(text, caret, pairs)
+}
+
+const bracketClosers: Record<string, string> = { ")": "(", "}": "{", "]": "[" }
+
+/** Vim's block object: pairs of (), {} or [], nested by type. A closer
+ * that does not match the innermost opener pops it without pairing,
+ * so malformed text pairs only what really matches. */
+export function bracketPair(text: string, caret: number): TextPair | null {
+    const pairs: TextPair[] = []
+    const openings: Array<{ char: string, index: number }> = []
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i]
+        if (char === "(" || char === "{" || char === "[") {
+            if (escapedAt(text, i)) continue
+            openings.push({ char, index: i })
+        } else if (bracketClosers[char] !== undefined) {
+            if (escapedAt(text, i)) continue
+            const open = openings.pop()
+            if (open && open.char === bracketClosers[char]) pairs.push([open.index, i])
+        }
     }
     return closestPair(text, caret, pairs)
 }

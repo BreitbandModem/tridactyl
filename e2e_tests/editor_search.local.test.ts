@@ -14,7 +14,7 @@ jest.setTimeout(35000)
 
 const server = createServer((_request, response) => {
     response.setHeader("Content-Type", "text/html")
-    response.end('<!doctype html><div contenteditable="true" id="rich"><p>alpha beta gamma</p><p>delta beta epsilon</p></div><textarea id="plain"></textarea>')
+    response.end('<!doctype html><div contenteditable="true" id="rich"><p>alpha beta gamma</p><p>delta beta epsilon</p><p>zeta beta eta</p></div><textarea id="plain"></textarea>')
 })
 
 beforeAll(async () => {
@@ -66,9 +66,11 @@ test("forward search selects the next match, n walks and wraps, N returns", asyn
     await driver.actions().sendKeys("n").perform()
     expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
     await driver.actions().sendKeys("n").perform()
+    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
+    await driver.actions().sendKeys("n").perform()
     expect(await selection(driver)).toEqual(["beta", "alpha beta gamma", 10])
     await driver.actions().sendKeys("N").perform()
-    expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
+    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
 })
 
 test("backward search wraps to the last match", async () => {
@@ -139,4 +141,19 @@ test("the / prompt searches through the command line", async () => {
     await driver.actions().sendKeys("beta", Key.ENTER).perform()
     await driver.sleep(500)
     expect(await selection(driver)).toEqual(["beta", "alpha beta gamma", 10])
+})
+
+test("n repeats the prompted direction after N went the other way", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await place(driver, 0, 0)
+    await driver.actions().sendKeys("/").perform()
+    await driver.actions().sendKeys("n").perform()
+    await driver.actions().sendKeys("n").perform()
+    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
+    await driver.actions().sendKeys("N").perform()
+    expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
+    // n goes forward again instead of inheriting N's direction.
+    await driver.actions().sendKeys("n").perform()
+    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
 })

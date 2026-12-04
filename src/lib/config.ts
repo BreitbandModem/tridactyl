@@ -249,8 +249,10 @@ export class default_config {
 
     /** Motions for selecting text inside editable fields. Enter with `bind --mode=input v mode editorvisual`. */
     editorvisualmaps: Record<string, string> = {
-        "<Escape>": "mode input",
-        "<C-[>": "mode input",
+        // Leaving the mode deselects: the caret lands on the selection's
+        // own end, as in Vim.
+        "<Escape>": "composite text.visual_deselect ; mode input",
+        "<C-[>": "composite text.visual_deselect ; mode input",
         h: "text.visual_backward_char",
         j: "text.visual_next_line",
         k: "text.visual_previous_line",
@@ -285,6 +287,8 @@ export class default_config {
         "a`": "text.visual_around_backticks",
         "i(": "text.visual_inside_parens",
         "a(": "text.visual_around_parens",
+        ib: "text.visual_inside_brackets",
+        ab: "text.visual_around_brackets",
         iw: "text.visual_inside_word",
         aw: "text.visual_around_word",
         iW: "text.visual_inside_big_word",
@@ -295,8 +299,10 @@ export class default_config {
 
     /** Select whole editor lines. Enter with `bind --mode=input V text.visual_line_start`. */
     editorvisuallinemaps: Record<string, string> = {
-        "<Escape>": "mode input",
-        "<C-[>": "mode input",
+        // Leaving the mode deselects into the focus line's start: the
+        // block-range selection has no text-level caret of its own.
+        "<Escape>": "composite text.visual_line_deselect ; mode input",
+        "<C-[>": "composite text.visual_line_deselect ; mode input",
         j: "text.visual_line_next",
         k: "text.visual_line_previous",
         o: "text.visual_line_swap_ends",
@@ -333,6 +339,8 @@ export class default_config {
         c: "text.operator_apply line",
         "i(": "text.operator_apply inside_parens",
         "a(": "text.operator_apply around_parens",
+        ib: "text.operator_apply inside_brackets",
+        ab: "text.operator_apply around_brackets",
         "i\"": "text.operator_apply inside_quotes",
         "a\"": "text.operator_apply around_quotes",
         "i'": "text.operator_apply inside_single_quotes",

@@ -31,6 +31,7 @@ import {
 } from "@src/lib/editor_utils"
 import {
     TextPair,
+    bracketPair,
     changeWordTarget,
     lineBounds,
     lineStarts,
@@ -902,9 +903,94 @@ const backtickPair = (text: string, caret: number) => quotePair(text, caret, "`"
 export const visual_inside_single_quotes = (e: HTMLElement) => visualTextObject(e, singleQuotePair, false)
 export const visual_around_single_quotes = (e: HTMLElement) => visualTextObject(e, singleQuotePair, true)
 
+/** The code span around the caret, if any: Jira and other rich editors
+ * turn `text` into a code-marked element, so the delimiters become the
+ * element itself. The caret counts as on the span when it is inside it
+ * or directly before or after it. */
+function caretCodeSpan(e: HTMLElement): HTMLElement | null {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+    const block = caretBlock(e)
+    if (!block) return null
+    let node: Node = selection.focusNode
+    while (node && node !== block) {
+        if (node instanceof HTMLElement && node.nodeName === "CODE") return node
+        node = node.parentNode
+    }
+    const parent = selection.focusNode
+    if (parent instanceof HTMLElement && (parent === block || block.contains(parent))) {
+        const children = parent.childNodes
+        for (const candidate of [children[selection.focusOffset - 1], children[selection.focusOffset]])
+            if (candidate instanceof HTMLElement && candidate.nodeName === "CODE")
+                return candidate
+    }
+    return null
+}
+
+/** The first code span starting at or after the caret, on its line -
+ * the same on-line fallback the literal pairs have. */
+function codeSpanAfterCaret(e: HTMLElement): HTMLElement | null {
+    const model = blockCaret(e)
+    if (!model) return null
+    const [, lineEnd] = lineBounds(model.text, model.textOffset)
+    const segments = buildBlockText(model.block).segments
+    for (const code of model.block.querySelectorAll("code")) {
+        if (!(code instanceof HTMLElement) || !e.contains(code)) continue
+        const start = segments.find(segment => !segment.isBr && code.contains(segment.node))
+        if (!start) continue
+        if (model.textOffset <= start.start && start.start < lineEnd) return code
+    }
+    return null
+}
+
+/** A code span as an i`/a` target: its contents, or the element itself,
+ * which is what the delimiters have become. Text-level endpoints when
+ * the span has text: editors such as ProseMirror map element-level ones
+ * onto the span's outer boundaries and delete a neighbor's space. */
+function selectCodeSpan(e: HTMLElement, span: HTMLElement, around: boolean): boolean {
+    const selection = e.ownerDocument.getSelection()
+    const range = e.ownerDocument.createRange()
+    if (around) range.selectNode(span)
+    else {
+        const first = span.firstChild
+        const last = span.lastChild
+        if (first && first.nodeType === Node.TEXT_NODE &&
+            last && last.nodeType === Node.TEXT_NODE) {
+            range.setStart(first, 0)
+            range.setEnd(last, last.textContent.length)
+        } else range.selectNodeContents(span)
+    }
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return true
+}
+
+/** i` and a`: a code span when the caret is on one; a literal backtick
+ * pair otherwise, as in plain text and textareas. A caret elsewhere on
+ * the line takes the first of the two the line offers: the literal
+ * pair, or a code span further along. */
+function visualBackticks(e: HTMLElement, around: boolean): boolean {
+    if (e?.isContentEditable) {
+        const span = caretCodeSpan(e)
+        if (span) return selectCodeSpan(e, span, around)
+        // A literal pair, if the line has one, wins over a code span
+        // further along: visualTextObject leaves the selection alone
+        // when it finds none.
+        if (visualTextObject(e, backtickPair, around)) return true
+        const after = codeSpanAfterCaret(e)
+        if (after) return selectCodeSpan(e, after, around)
+        return false
+    }
+    return visualTextObject(e, backtickPair, around)
+}
+
 /** Select inside an enclosing backtick-quoted string. */
-export const visual_inside_backticks = (e: HTMLElement) => visualTextObject(e, backtickPair, false)
-export const visual_around_backticks = (e: HTMLElement) => visualTextObject(e, backtickPair, true)
+export const visual_inside_backticks = (e: HTMLElement) => visualBackticks(e, false)
+export const visual_around_backticks = (e: HTMLElement) => visualBackticks(e, true)
+
+/** Vim's block object: any of (), {} or [], nested by type. */
+export const visual_inside_brackets = (e: HTMLElement) => visualTextObject(e, bracketPair, false)
+export const visual_around_brackets = (e: HTMLElement) => visualTextObject(e, bracketPair, true)
 
 export const visual_inside_word = (e: HTMLElement) =>
     visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, false, false, selected))
@@ -1098,19 +1184,72 @@ export function visual_delete(e: HTMLElement): boolean | Promise<boolean> {
     })
 }
 
-/** Read the selected editor text for a clipboard yank without changing it. */
+/** Read the selected editor text for a clipboard yank, then collapse
+ * to the yanked text's start: leaving visual mode deselects, as in Vim. */
 export function visual_yank(e: HTMLElement): string | null {
     if (!e) return null
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode || selection.isCollapsed ||
             !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return null
-        return selection.toString() || null
+        const text = selection.toString() || null
+        const range = selection.getRangeAt(0)
+        selection.setBaseAndExtent(
+            range.startContainer, range.startOffset, range.startContainer, range.startOffset)
+        return text
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
         if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return null
-        return input.value.slice(input.selectionStart, input.selectionEnd) || null
+        const text = input.value.slice(input.selectionStart, input.selectionEnd) || null
+        input.setSelectionRange(input.selectionStart, input.selectionStart)
+        return text
+    })
+}
+
+/** Collapse a character selection to its own caret end, for leaving
+ * visual mode without a selection. */
+export function visual_deselect(e: HTMLElement): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        selection.collapse(selection.focusNode, selection.focusOffset)
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        input.setSelectionRange(caret, caret)
+        return true
+    })
+}
+
+/** Collapse a line selection into its focus line's start, for leaving
+ * visual line mode: the block-range selection has no text-level caret of
+ * its own. */
+export function visual_line_deselect(e: HTMLElement): boolean {
+    if (!e) return false
+    const state = lineSelections.get(e)
+    if (!state) return visual_deselect(e)
+    if (e.isContentEditable) {
+        const blocks = editorBlocks(e)
+        const block = blocks[Math.min(state.focus, blocks.length - 1)]
+        if (!block) return false
+        const [node, offset] = blockBoundary(block, false)
+        const selection = e.ownerDocument.getSelection()
+        if (!selection || !node || !e.contains(node)) return false
+        selection.setBaseAndExtent(node, offset, node, offset)
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        const starts = lineStarts(input.value)
+        const start = starts[Math.min(state.focus, starts.length - 1)]
+        if (start === undefined) return false
+        input.setSelectionRange(start, start)
+        return true
     })
 }
 
@@ -1130,27 +1269,37 @@ export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
     return e.ownerDocument.execCommand("insertText", false, "")
 }
 
-/** Copy complete selected editor lines, with a trailing newline for linewise paste. */
+/** Copy complete selected editor lines, with a trailing newline for
+ * linewise paste, then collapse to the first selected line's start:
+ * leaving visual line mode deselects, as in Vim. */
 export function visual_line_yank(e: HTMLElement): string | null {
     const state = e && lineSelections.get(e)
     if (!state) return null
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode) return null
-        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
         const blocks = editorBlocks(e)
         const lines: string[] = []
         for (let i = Math.min(state.anchor, state.focus); i <= Math.max(state.anchor, state.focus); i++) {
             selection.selectAllChildren(blocks[i])
             lines.push(selection.toString().replace(/\n$/, "") + "\n")
         }
-        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+        const first = blocks[Math.min(state.anchor, state.focus)]
+        if (first) {
+            const [node, offset] = blockBoundary(first, false)
+            if (node && e.contains(node))
+                selection.setBaseAndExtent(node, offset, node, offset)
+        }
         return lines.join("")
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
         if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return null
-        return input.value.slice(input.selectionStart, input.selectionEnd).replace(/\n?$/, "\n")
+        const text = input.value.slice(input.selectionStart, input.selectionEnd).replace(/\n?$/, "\n")
+        const starts = lineStarts(input.value)
+        const start = starts[Math.min(state.anchor, state.focus)]
+        if (start !== undefined) input.setSelectionRange(start, start)
+        return text
     })
 }
 
@@ -1416,11 +1565,12 @@ export function vim_char_cancel(_e?: HTMLElement): boolean {
     return true
 }
 
-/** Vim ;: repeat the last f/t/F/T, moving past the occurrence a t/T
- * already sits next to. */
+/** Vim ;: repeat the last f/t/F/T in its original direction, moving
+ * past the occurrence a t/T already sits next to. */
 export const vim_find_repeat = (e: HTMLElement) => findRepeat(e, false)
 
-/** Vim ,: repeat the last find in the opposite direction. */
+/** Vim ,: repeat the last find in the opposite direction, every time -
+ * enough presses walk past the original starting point. */
 export const vim_find_repeat_reverse = (e: HTMLElement) => findRepeat(e, true)
 
 /** The last editor search per editor, for n and N. */
@@ -1428,7 +1578,9 @@ const lastSearch = new WeakMap<HTMLElement, { query: string, backward: boolean }
 
 /** Select the next occurrence of a query, wrapping around like Vim's
  * wrapscan. The match is selected so it is visible, and the next search
- * starts at its edge, so n does not find it again. */
+ * starts at its edge, so n does not find it again. The last search is
+ * left alone: only the prompting commands remember a new one, so n
+ * always repeats the original direction and N always the opposite. */
 function searchEditor(e: HTMLElement, query: string, backward: boolean): boolean {
     if (!e || !query) return false
     if (e.isContentEditable) {
@@ -1472,7 +1624,6 @@ function searchEditor(e: HTMLElement, query: string, backward: boolean): boolean
         if (!anchorNode || !focusNode || !e.contains(anchorNode) || !e.contains(focusNode))
             return false
         selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-        lastSearch.set(e, { query, backward })
         return true
     }
     return applyToElem(e, input => {
@@ -1488,10 +1639,17 @@ function searchEditor(e: HTMLElement, query: string, backward: boolean): boolean
         const index = found >= 0 ? found
             : backward ? value.lastIndexOf(query) : value.indexOf(query)
         if (index < 0) return false
-        lastSearch.set(e, { query, backward })
         input.setSelectionRange(index, index + query.length)
         return true
     })
+}
+
+/** A search from a prompt or a word search: remember it on success, so
+ * n repeats its direction and N the opposite one. */
+function searchAndRemember(e: HTMLElement, query: string, backward: boolean): boolean {
+    const found = searchEditor(e, query, backward)
+    if (found) lastSearch.set(e, { query, backward })
+    return found
 }
 
 /** The word under the caret, as Vim's * and # search it. */
@@ -1527,17 +1685,19 @@ function searchFromPrompt(e: HTMLElement, query: string, backward: boolean): boo
         const last = lastSearch.get(e)
         return last ? searchEditor(e, last.query, backward) : false
     }
-    return searchEditor(e, query, backward)
+    return searchAndRemember(e, query, backward)
 }
 
-/** n : repeat the last search in its own direction. */
+/** n : repeat the last search in the direction it was prompted with.
+ * The remembered direction is never rewritten, so n after N goes
+ * forward again. */
 export function editor_search_next(e: HTMLElement): boolean {
     if (!e) return false
     const last = lastSearch.get(e)
     return last ? searchEditor(e, last.query, last.backward) : false
 }
 
-/** N : repeat the last search in the opposite direction. */
+/** N : repeat the last search in the opposite direction, every time. */
 export function editor_search_previous(e: HTMLElement): boolean {
     if (!e) return false
     const last = lastSearch.get(e)
@@ -1548,14 +1708,14 @@ export function editor_search_previous(e: HTMLElement): boolean {
 export const editor_search_word_forward = (e: HTMLElement) => {
     if (!e) return false
     const query = wordUnderCaret(e)
-    return query === null ? false : searchEditor(e, query, false)
+    return query === null ? false : searchAndRemember(e, query, false)
 }
 
 /** # : search backward for the word under the caret. */
 export const editor_search_word_backward = (e: HTMLElement) => {
     if (!e) return false
     const query = wordUnderCaret(e)
-    return query === null ? false : searchEditor(e, query, true)
+    return query === null ? false : searchAndRemember(e, query, true)
 }
 
 /** >> and << (and visual > and <): change the nesting of the list item
@@ -1632,13 +1792,15 @@ function findRepeat(e: HTMLElement, reverse: boolean): boolean {
     const flip: Record<"f" | "t" | "F" | "T", "f" | "t" | "F" | "T"> = {
         f: "F", t: "T", F: "f", T: "t",
     }
+    // ; always repeats the original direction and , always the opposite
+    // one; the stored find is never rewritten, so , keeps walking past
+    // the original starting point instead of toggling back.
     const kind = reverse ? flip[find.kind] : find.kind
     if (e.isContentEditable) {
         const model = blockCaret(e)
         if (!model) return false
         const target = vimFindTarget(model.text, model.textOffset, find.char, kind, true)
         if (target === null) return false
-        lastFind.set(e, { char: find.char, kind })
         return setBlockCaret(e, { block: model.block, offset: target })
     }
     return applyToElem(e, input => {
@@ -1647,7 +1809,6 @@ function findRepeat(e: HTMLElement, reverse: boolean): boolean {
         const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
         const target = vimFindTarget(input.value, caret, find.char, kind, true)
         if (target === null) return false
-        lastFind.set(e, { char: find.char, kind })
         input.setSelectionRange(target, target)
         return true
     })
@@ -1740,8 +1901,10 @@ const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
     around_quotes: e => visualTextObject(e, quotePair, true),
     inside_single_quotes: e => visualTextObject(e, singleQuotePair, false),
     around_single_quotes: e => visualTextObject(e, singleQuotePair, true),
-    inside_backticks: e => visualTextObject(e, backtickPair, false),
-    around_backticks: e => visualTextObject(e, backtickPair, true),
+    inside_backticks: e => visualBackticks(e, false),
+    around_backticks: e => visualBackticks(e, true),
+    inside_brackets: visual_inside_brackets,
+    around_brackets: visual_around_brackets,
     inside_word: visual_inside_word,
     around_word: visual_around_word,
     inside_big_word: visual_inside_big_word,
