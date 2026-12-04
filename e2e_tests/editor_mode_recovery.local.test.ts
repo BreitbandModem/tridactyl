@@ -29,6 +29,7 @@ async function openEditor(driver: Driver) {
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
             await tri.config.set("inputmaps", "y", "text.operator_start y")
+            await tri.config.set("inputmaps", "c", "text.operator_start c")
             await tri.config.set("inputmaps", "h", "text.backward_char")
             await tri.config.set("inputmaps", "V", "text.visual_line_start")
             await tri.config.set("inputmodeblockunmapped", "true")
@@ -67,6 +68,47 @@ test("a failed yy returns to input mode instead of stranding in operator mode", 
     await driver.actions().sendKeys("h").perform()
     await driver.sleep(120)
     expect(await caret(driver)).toEqual(["alpha", 1])
+})
+
+test("c followed by an unsupported key aborts back to input mode", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    const place = (offset: number) => driver.executeScript(`
+        const text = document.querySelector("#rich p").firstChild
+        document.getSelection().setBaseAndExtent(text, ${offset}, text, ${offset})
+        return true
+    `)
+    await place(2)
+    await driver.actions().sendKeys("c").perform()
+    await driver.sleep(60)
+    // j is no operator motion: Vim cancels the pending operator on it.
+    await driver.actions().sendKeys("j").perform()
+    await driver.sleep(120)
+    await place(2)
+    await driver.actions().sendKeys("h").perform()
+    await driver.sleep(120)
+    expect(await caret(driver)).toEqual(["alpha", 1])
+    expect(await driver.executeScript<string[]>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent)'))
+        .toEqual(["alpha", "two words"])
+})
+
+test("a multi-key operator prefix still completes its motion", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await driver.executeScript(`
+        const text = document.querySelectorAll("#rich p")[1].firstChild
+        document.getSelection().setBaseAndExtent(text, 4, text, 4)
+        return true
+    `)
+    await driver.actions().sendKeys("c").perform()
+    await driver.sleep(60)
+    // g alone is a prefix (ge, gE, gg): it must not trigger the abort.
+    await driver.actions().sendKeys("g").perform()
+    await driver.sleep(60)
+    await driver.actions().sendKeys("e").perform()
+    await driver.sleep(300)
+    expect(await driver.executeScript<string[]>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent)'))
+        .toEqual(["alpha", "twowords"])
 })
 
 test("V d returns to input mode after deleting the line", async () => {

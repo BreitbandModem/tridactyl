@@ -283,7 +283,12 @@ Each step is independently shippable and leaves the local suite green.
    implemented as `Vc`'s edit (empty the caret's block, keep the block so
    the replacement stays in it, skip the deletion when the block is
    already empty so editor placeholders survive) and switches to insert
-   mode synchronously after the edit.
+   mode synchronously after the edit. (c) A key that could neither run
+   nor extend a pending operator was merely blocked, leaving the
+   invisible pending state until Escape (`cj`, `dq`). The controller
+   now cancels the operator on such dead ends, as Vim does; prefix keys
+   (`g`, `i`, `a`...) keep their buffer and complete their motions
+   normally.
 
 ## 7. Risks and open questions
 
