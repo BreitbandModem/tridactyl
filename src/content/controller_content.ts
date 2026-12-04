@@ -290,6 +290,18 @@ function* ParserController() {
                         ([...keyevent.key].length === 1 ||
                             ["Backspace", "Delete", "Enter"].includes(keyevent.key))
                     if (response.isMatch || blockUnmapped) canceller.push(keyevent)
+                    // A key that neither matches nor can extend a pending
+                    // editor operator cancels it, as Vim cancels an
+                    // operator fed an invalid key: operator-pending has no
+                    // visible state, so a dead end must not strand the user
+                    // in a mode that blocks every key. Prefix keys (g, i,
+                    // a...) keep their buffer and never reach this.
+                    if (blockUnmapped &&
+                        contentState.mode === "editoroperator" &&
+                        response.keys.length === 0) {
+                        exstr = "text.operator_cancel"
+                        break
+                    }
                 }
 
                 if (response.exstr) {
