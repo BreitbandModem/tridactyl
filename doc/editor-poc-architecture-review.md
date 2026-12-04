@@ -231,9 +231,13 @@ Each step is independently shippable and leaves the local suite green.
    only their rare document-edge fallback and the legacy readline commands
    still touch the global offset machinery. Also fixed a test-infra race
    (three clipboard helpers used `tri` right after navigation).
-4. **Structural cleanup.** Extract `caretBlock`; table for `operator_apply`;
-   collapse `lineSelections` into real selections; proxy mode table; file split.
-   No behavior change. Guard: the full suite.
+4. **Structural cleanup.** Part one **landed**: `caretBlock` extracted (five
+   copies of the block-resolution pattern collapsed), `operator_apply`'s
+   13-branch ternary chain became a dispatch table, and the content proxy's
+   mode-transition if/else chain became data. Remaining for a focused pass:
+   collapsing the `lineSelections` WeakMap state into real selections for
+   visual line mode, and the file split (`editor_text.ts` pure functions /
+   `editor_dom.ts` block model / `editor_commands.ts`). No behavior change.
 5. **Optional Jira hardening:** route `deleteSelection` page-first (synthetic
    Backspace after a yield, like `o`/`O`'s Enter) with `execCommand` fallback.
    Only worth doing if the residual flakiness persists after step 1 reduces the
