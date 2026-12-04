@@ -73,7 +73,7 @@ bind --mode=input O text.open_above
 # Multi-line linewise paste opens one page line per copied line.
 
 # v selects characters; V selects complete logical lines/paragraphs.
-# Their default maps include motions, o, text objects, d/x/c and visual y.
+# Their default maps include motions, o, text objects, d/x/c/p and visual y.
 bind --mode=input v mode editorvisual
 bind --mode=input V text.visual_line_start
 

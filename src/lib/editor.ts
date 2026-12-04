@@ -1139,6 +1139,152 @@ export function visual_line_yank(e: HTMLElement): string | null {
     })
 }
 
+/** Replace whole line units with linewise register text: delete the
+ * units page-first, then paste the register lines where they stood -
+ * below the preceding unit, or above the following one. */
+async function putOverUnits(
+    e: HTMLElement,
+    text: string,
+    firstUnit: HTMLElement,
+    lastUnit: HTMLElement,
+): Promise<boolean> {
+    const previous = firstUnit.previousElementSibling as HTMLElement | null
+    const next = lastUnit.nextElementSibling as HTMLElement | null
+    const range = e.ownerDocument.createRange()
+    if (previous) {
+        // Text-level endpoints: element-level ones make Firefox strip
+        // neighboring whitespace. Element end only after trailing hard
+        // breaks and editor placeholders, so they go with the unit.
+        const [startNode, startOffset] = blockBoundary(lastEditorBlock(previous), true)
+        const [endNode, endOffset] = unitContentEnd(lastUnit)
+        range.setStart(startNode, startOffset)
+        range.setEnd(endNode, endOffset)
+    } else if (next) {
+        const [startNode, startOffset] = blockBoundary(firstEditorBlock(firstUnit), false)
+        const [endNode, endOffset] = blockBoundary(firstEditorBlock(next), false)
+        range.setStart(startNode, startOffset)
+        range.setEnd(endNode, endOffset)
+    } else {
+        const [startNode, startOffset] = blockBoundary(firstEditorBlock(firstUnit), false)
+        const [endNode, endOffset] = unitContentEnd(lastUnit)
+        range.setStart(startNode, startOffset)
+        range.setEnd(endNode, endOffset)
+    }
+    const selection = e.ownerDocument.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const deleted = await deleteRichSelection(e,
+        () => e.ownerDocument.execCommand("delete"))
+    if (!deleted) return false
+    // The page may have re-rendered the surroundings: only trust units
+    // that survived. An emptied editor has nowhere to paste.
+    if (previous?.isConnected) return putRichLinewise(e, text, false)
+    if (next?.isConnected) return putRichLinewise(e, text, true)
+    return false
+}
+
+/** Select a unit's whole content, from its first block's start to its
+ * last block's content end. */
+function selectUnitContent(e: HTMLElement, unit: HTMLElement) {
+    const selection = e.ownerDocument.getSelection()
+    const [startNode, startOffset] = blockBoundary(firstEditorBlock(unit), false)
+    const [endNode, endOffset] = unitContentEnd(unit)
+    selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+}
+
+/** Visual p over a characterwise selection: a charwise register
+ * replaces the selected characters; a linewise register replaces the
+ * line units the selection touches. */
+export function visual_put(
+    e: HTMLElement,
+    text?: string,
+    linewise?: boolean,
+): boolean | Promise<boolean> {
+    if (!e || text === undefined) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode || selection.isCollapsed ||
+            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
+        if (!linewise)
+            return e.ownerDocument.execCommand("insertText", false, text)
+        const blocks = editorBlocks(e)
+        const containing = (node: Node) =>
+            blocks.findIndex(block => block === node || block.contains(node))
+        const first = containing(selection.anchorNode)
+        const last = containing(selection.focusNode)
+        if (first < 0 || last < 0) return false
+        return putOverUnits(e, text,
+            lineUnit(blocks[Math.min(first, last)]),
+            lineUnit(blocks[Math.max(first, last)]))
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return false
+        if (!linewise) return input.ownerDocument.execCommand("insertText", false, text)
+        // A linewise register replaces the lines the selection touches.
+        const value = input.value
+        const start = value.lastIndexOf("\n", input.selectionStart - 1) + 1
+        const last = Math.max(input.selectionStart, input.selectionEnd - 1)
+        const newline = value.indexOf("\n", last)
+        input.setSelectionRange(start, newline < 0 ? value.length : newline)
+        return input.ownerDocument.execCommand("insertText", false, text.replace(/\n$/, ""))
+    })
+}
+
+/** Visual p over selected whole lines: a linewise register replaces the
+ * selected units with its lines; a charwise register makes the first
+ * unit its text and removes the remaining ones. */
+export function visual_line_put(
+    e: HTMLElement,
+    text?: string,
+    linewise?: boolean,
+): boolean | Promise<boolean> {
+    if (!e || text === undefined) return false
+    const state = lineSelections.get(e)
+    if (!state) return false
+    const lo = Math.min(state.anchor, state.focus)
+    const hi = Math.max(state.anchor, state.focus)
+    if (e.isContentEditable) {
+        const blocks = editorBlocks(e)
+        if (lo >= blocks.length) return false
+        const firstUnit = lineUnit(blocks[lo])
+        const lastUnit = lineUnit(blocks[Math.min(hi, blocks.length - 1)])
+        if (linewise) return putOverUnits(e, text, firstUnit, lastUnit)
+        if (firstUnit === lastUnit) {
+            selectUnitContent(e, firstUnit)
+            return e.ownerDocument.execCommand("insertText", false, text)
+        }
+        return (async () => {
+            // The units after the first go first, then the first unit's
+            // content becomes the register text.
+            const range = e.ownerDocument.createRange()
+            const [startNode, startOffset] =
+                blockBoundary(lastEditorBlock(firstUnit), true)
+            const [endNode, endOffset] = unitContentEnd(lastUnit)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+            const selection = e.ownerDocument.getSelection()
+            selection.removeAllRanges()
+            selection.addRange(range)
+            if (!await deleteRichSelection(e,
+                () => e.ownerDocument.execCommand("delete"))) return false
+            if (!firstUnit.isConnected) return false
+            selectUnitContent(e, firstUnit)
+            return e.ownerDocument.execCommand("insertText", false, text)
+        })()
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        const starts = lineStarts(input.value)
+        if (lo >= starts.length) return false
+        const start = starts[lo]
+        const end = starts[hi + 1] ?? input.value.length
+        input.setSelectionRange(start, end)
+        return input.ownerDocument.execCommand("insertText", false,
+            linewise ? text.replace(/\n$/, "") + "\n" : text + "\n")
+    })
+}
+
 /** Copy the logical line containing the caret, including its newline. */
 function yankWholeLine(e: HTMLElement): string | null {
     if (e.isContentEditable) {

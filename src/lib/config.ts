@@ -279,6 +279,7 @@ export class default_config {
         x: "text.visual_delete",
         c: "text.visual_change",
         y: "text.visual_yank",
+        p: "text.visual_put",
         "i\"": "text.visual_inside_quotes",
         "a\"": "text.visual_around_quotes",
         "i(": "text.visual_inside_parens",
@@ -300,6 +301,7 @@ export class default_config {
         x: "text.visual_delete",
         c: "text.visual_line_change",
         y: "text.visual_line_yank",
+        p: "text.visual_line_put",
     }
 
     /** Follow-up motions for opt-in `d`/`c` editor operators. */

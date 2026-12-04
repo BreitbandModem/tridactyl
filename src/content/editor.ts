@@ -46,11 +46,21 @@ const editorExitTransitions: Record<string, ModeName> = {
     visual_delete: "input",
     visual_change: "insert",
     visual_line_change: "insert",
+    visual_put: "input",
+    visual_line_put: "input",
     vim_char_apply: "input",
 }
 
 // Commands whose result is text for the unnamed register and clipboard.
 const editorYankCommands = new Set(["visual_yank", "yank_to_line_end"])
+
+// Commands that paste the unnamed register.
+const editorPutCommands = new Set([
+    "put_after",
+    "put_before",
+    "visual_put",
+    "visual_line_put",
+])
 
 export const EditorCmds = new Proxy(_EditorCmds, {
     get(target, property) {
@@ -66,11 +76,11 @@ export const EditorCmds = new Proxy(_EditorCmds, {
                         [property].concat(args),
                     )
                 }
-                const editorArgs = property === "put_after" || property === "put_before"
+                const command = typeof property === "string" ? property : ""
+                const editorArgs = editorPutCommands.has(command)
                     ? unnamedRegister ? [unnamedRegister.text, unnamedRegister.linewise] : []
                     : args
                 const result = _EditorCmds[property](DOM.getLastUsedInput(), ...editorArgs)
-                const command = typeof property === "string" ? property : ""
                 if (result && editorModeTransitions[command])
                     contentState.mode = editorModeTransitions[command]
                 else if (result && editorCharArms.has(command)) {
