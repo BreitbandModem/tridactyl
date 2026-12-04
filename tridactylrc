@@ -50,6 +50,11 @@ bind --mode=input n text.editor_search_next
 bind --mode=input N text.editor_search_previous
 bind --mode=input * text.editor_search_word_forward
 bind --mode=input # text.editor_search_word_backward
+# >> and << change the nesting of the list item under the caret through
+# the page's own Tab/Shift-Tab; outside lists they decline. Visual mode's
+# > and < do the same for the first selected line.
+bind --mode=input >> text.editor_indent
+bind --mode=input << text.editor_outdent
 bind --mode=input gg text.vim_motion document_start
 bind --mode=input G text.vim_motion document_end
 bind --mode=input <C-u> text.vim_motion half_page_up

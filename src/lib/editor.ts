@@ -1544,6 +1544,73 @@ export const editor_search_word_backward = (e: HTMLElement) => {
     return query === null ? false : searchEditor(e, query, true)
 }
 
+/** >> and << (and visual > and <): change the nesting of the list item
+ * under the caret by giving the page its own Tab or Shift-Tab, as Jira's
+ * editor does interactively. Outside lists, or for pages that ignore
+ * the key, decline: inserting tab characters into rich text would be
+ * wrong. */
+function dispatchListKey(e: HTMLElement, shift: boolean): boolean {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+    const block = caretBlock(e)
+    if (!block) return false
+    const item = block.closest("li")
+    if (!(item instanceof HTMLElement) || item === e || !e.contains(item)) return false
+    const html = e.innerHTML
+    const consumed = dispatchSyntheticKey(e, "Tab", shift)
+    return consumed || e.innerHTML !== html
+}
+
+/** >> : nest the list item under the caret one level deeper. */
+export const editor_indent = (e: HTMLElement) =>
+    !e || !e.isContentEditable ? false : dispatchListKey(e, false)
+
+/** << : lift the list item under the caret one level out. */
+export const editor_outdent = (e: HTMLElement) =>
+    !e || !e.isContentEditable ? false : dispatchListKey(e, true)
+
+/** Visual > and < on one line: collapse to the line the selection
+ * starts from, so the page's Tab cannot renest a whole selection, then
+ * indent or outdent it. */
+function visualIndent(
+    e: HTMLElement,
+    block: HTMLElement | null,
+    shift: boolean,
+): boolean | Promise<boolean> {
+    if (!e || !e.isContentEditable || !block) return false
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+    const [node, offset] = blockBoundary(block, false)
+    selection.setBaseAndExtent(node, offset, node, offset)
+    return (async () => {
+        // Let the page read the collapsed caret before the key arrives.
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        return dispatchListKey(e, shift)
+    })()
+}
+
+/** Visual > : indent the line the caret is on. */
+export const visual_indent = (e: HTMLElement) =>
+    visualIndent(e, e ? caretBlock(e) : null, false)
+
+/** Visual < : outdent the line the caret is on. */
+export const visual_outdent = (e: HTMLElement) =>
+    visualIndent(e, e ? caretBlock(e) : null, true)
+
+/** Visual line > : indent the first selected line. */
+export const visual_line_indent = (e: HTMLElement) => visualLineIndent(e, false)
+
+/** Visual line < : outdent the first selected line. */
+export const visual_line_outdent = (e: HTMLElement) => visualLineIndent(e, true)
+
+function visualLineIndent(e: HTMLElement, shift: boolean): boolean | Promise<boolean> {
+    if (!e) return false
+    const state = lineSelections.get(e)
+    if (!state) return false
+    const blocks = e.isContentEditable ? editorBlocks(e) : []
+    return visualIndent(e, blocks[Math.min(state.anchor, blocks.length - 1)] || null, shift)
+}
+
 function findRepeat(e: HTMLElement, reverse: boolean): boolean {
     if (!e) return false
     const find = lastFind.get(e)

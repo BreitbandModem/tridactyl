@@ -48,6 +48,10 @@ const editorExitTransitions: Record<string, ModeName> = {
     visual_line_change: "insert",
     visual_put: "input",
     visual_line_put: "input",
+    visual_indent: "input",
+    visual_outdent: "input",
+    visual_line_indent: "input",
+    visual_line_outdent: "input",
     vim_char_apply: "input",
 }
 

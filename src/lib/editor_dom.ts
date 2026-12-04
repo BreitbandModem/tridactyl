@@ -470,7 +470,7 @@ export function blockMotionTarget(
     }
 }
 
-export function dispatchSyntheticKey(e: HTMLElement, key: string): boolean {
+export function dispatchSyntheticKey(e: HTMLElement, key: string, shift = false): boolean {
     const focus = e.ownerDocument.activeElement
     const target = focus && (focus === e || e.contains(focus)) ? focus : e
     const event = new KeyboardEvent("keydown", {
@@ -478,6 +478,7 @@ export function dispatchSyntheticKey(e: HTMLElement, key: string): boolean {
         code: key,
         bubbles: true,
         cancelable: true,
+        shiftKey: shift,
     })
     // A canceling handler, such as Jira's editor, has taken responsibility for
     // the edit. Otherwise the page ignored it and the native path remains.

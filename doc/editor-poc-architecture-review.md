@@ -289,6 +289,25 @@ Each step is independently shippable and leaves the local suite green.
    now cancels the operator on such dead ends, as Vim does; prefix keys
    (`g`, `i`, `a`...) keep their buffer and complete their motions
    normally.
+8. **Everyday batch: landed.** One transient `editorchar` mode captures
+   a single character for `f/t/F/T` (+`;`/`,` repeats over the caret's
+   logical line) and `r` (replace the char under the caret, declining on
+   hard breaks; spaces, quotes and Shift pass through the capture).
+   Visual `p` replaces the selection with the register - charwise over
+   charwise directly, linewise by deleting the touched units page-first
+   and putting the register lines where they stood, and over selected
+   whole lines a charwise register rewrites the first unit and removes
+   the rest; pasting at a list boundary creates a list item, since the
+   page's Enter decides the block kind. Search `/`/`?` prompt on the
+   command line (the search commands are exempt from the proxy's
+   commandline-frame forwarding, since the prompt executes them from
+   there), select the match, wrap like `wrapscan`, and `n`/`N`/`*`/`#`
+   repeat; the search runs on block texts joined by newlines, so it is
+   render-free. `>>`/`<<` (and visual `>`/`<`) change list-item nesting
+   through the page's own Tab/Shift-Tab and decline anywhere else -
+   never inserting tab characters into rich text. All validated against
+   real ProseMirror (model clean, re-render survives). Deferred: `dfx`
+   and `ctx`, multi-line indent, `R`, regex/smartcase search, `gn`.
 
 ## 7. Risks and open questions
 
