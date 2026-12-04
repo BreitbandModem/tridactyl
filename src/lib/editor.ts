@@ -37,6 +37,7 @@ import {
     motionTarget,
     parenPair,
     quotePair,
+    vimFindTarget,
     vimMotions,
     vimWordTarget,
     visualLinePosition,
@@ -1178,6 +1179,141 @@ export function yank_to_line_end(e: HTMLElement): string | null {
 }
 
 const editorOperators = new WeakMap<HTMLElement, "d" | "c" | "y">()
+
+/** The character command armed by f/t/F/T/r, completed by the
+ * editorchar capture mode. */
+let pendingCharKind: "f" | "t" | "F" | "T" | "r" | null = null
+
+/** The last f/t/F/T per editor, for ; and ,. */
+const lastFind = new WeakMap<HTMLElement, { char: string, kind: "f" | "t" | "F" | "T" }>()
+
+function armChar(e: HTMLElement, kind: "f" | "t" | "F" | "T" | "r"): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+    } else if (!applyToElem(e, input =>
+        input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) {
+        return false
+    }
+    pendingCharKind = kind
+    return true
+}
+
+/** Vim f: wait for the character to move to its next occurrence. */
+export const vim_find = (e: HTMLElement) => armChar(e, "f")
+
+/** Vim t: wait for the character to stop just before its occurrence. */
+export const vim_till = (e: HTMLElement) => armChar(e, "t")
+
+/** Vim F: like f, to the previous occurrence. */
+export const vim_find_backward = (e: HTMLElement) => armChar(e, "F")
+
+/** Vim T: like t, to the previous occurrence. */
+export const vim_till_backward = (e: HTMLElement) => armChar(e, "T")
+
+/** Vim r: wait for the character to replace the one under the caret. */
+export const vim_replace = (e: HTMLElement) => armChar(e, "r")
+
+/** The character captured by the editorchar mode, running the command
+ * that armed it. The code point arrives as a string: the commandline
+ * frame forwards editor functions as strings. */
+export function vim_char_apply(e: HTMLElement, code?: string): boolean {
+    const kind = pendingCharKind
+    pendingCharKind = null
+    if (!e || code === undefined || !kind) return false
+    const char = String.fromCodePoint(Number(code))
+    if (kind === "r") return replaceChar(e, char)
+    const kind4 = kind
+    const move = (text: string, caret: number, repeat: boolean) => {
+        const target = vimFindTarget(text, caret, char, kind4, repeat)
+        if (target === null) return null
+        lastFind.set(e, { char, kind: kind4 })
+        return target
+    }
+    if (e.isContentEditable) {
+        const model = blockCaret(e)
+        if (!model) return false
+        const target = move(model.text, model.textOffset, false)
+        if (target === null) return false
+        return setBlockCaret(e, { block: model.block, offset: target })
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const target = move(input.value, caret, false)
+        if (target === null) return false
+        input.setSelectionRange(target, target)
+        return true
+    })
+}
+
+/** Forget an armed character command: Escape or a non-character key. */
+export function vim_char_cancel(_e?: HTMLElement): boolean {
+    pendingCharKind = null
+    return true
+}
+
+/** Vim ;: repeat the last f/t/F/T, moving past the occurrence a t/T
+ * already sits next to. */
+export const vim_find_repeat = (e: HTMLElement) => findRepeat(e, false)
+
+/** Vim ,: repeat the last find in the opposite direction. */
+export const vim_find_repeat_reverse = (e: HTMLElement) => findRepeat(e, true)
+
+function findRepeat(e: HTMLElement, reverse: boolean): boolean {
+    if (!e) return false
+    const find = lastFind.get(e)
+    if (!find) return false
+    const flip: Record<"f" | "t" | "F" | "T", "f" | "t" | "F" | "T"> = {
+        f: "F", t: "T", F: "f", T: "t",
+    }
+    const kind = reverse ? flip[find.kind] : find.kind
+    if (e.isContentEditable) {
+        const model = blockCaret(e)
+        if (!model) return false
+        const target = vimFindTarget(model.text, model.textOffset, find.char, kind, true)
+        if (target === null) return false
+        lastFind.set(e, { char: find.char, kind })
+        return setBlockCaret(e, { block: model.block, offset: target })
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        const target = vimFindTarget(input.value, caret, find.char, kind, true)
+        if (target === null) return false
+        lastFind.set(e, { char: find.char, kind })
+        input.setSelectionRange(target, target)
+        return true
+    })
+}
+
+/** Vim r: replace the character under the caret, keeping surrounding
+ * formatting. Line breaks are not replaceable: that would join lines. */
+function replaceChar(e: HTMLElement, char: string): boolean {
+    if (e.isContentEditable) {
+        const model = blockCaret(e)
+        if (!model) return false
+        const at = model.textOffset
+        if (at >= model.text.length || model.text[at] === "\n") return false
+        const start = blockPointToDom(model.block, at)
+        const end = blockPointToDom(model.block, at + 1)
+        if (!start[0] || !end[0]) return false
+        const selection = e.ownerDocument.getSelection()
+        selection.setBaseAndExtent(start[0], start[1], end[0], end[1])
+        return e.ownerDocument.execCommand("insertText", false, char)
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const caret = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd
+        if (caret >= input.value.length || input.value[caret] === "\n") return false
+        input.setSelectionRange(caret, caret + 1)
+        return input.ownerDocument.execCommand("insertText", false, char)
+    })
+}
 
 /** Begin an opt-in editor operator, completed by a motion or text object. */
 export function operator_start(e: HTMLElement, operator?: string): boolean {
