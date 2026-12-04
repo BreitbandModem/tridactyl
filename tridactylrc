@@ -77,6 +77,9 @@ bind --mode=input O text.open_above
 bind --mode=input v mode editorvisual
 bind --mode=input V text.visual_line_start
 
+# Vim-like mode labels and colours for the mode indicator.
+colourscheme vimstatus
+
 # Native editor history. Firefox may reserve Ctrl+R for Reload, so use F10.
 bind --mode=input u text.undo
 bind --mode=input <F10> text.redo
