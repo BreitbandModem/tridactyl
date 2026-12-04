@@ -1,0 +1,99 @@
+:root {
+    --tridactyl-status-font-size: 13px;
+    --tridactyl-status-border-radius: 5px;
+    --tridactyl-status-border: 1px solid #0006;
+}
+
+/* Hide the raw mode name; the labels below are shown per mode class. */
+.TridactylStatusIndicator > select {
+    display: none !important;
+}
+
+.TridactylStatusIndicator {
+    min-width: 62px !important;
+    padding: 4px 10px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.08em !important;
+    text-align: center !important;
+    box-shadow: 0 1px 5px #0006 !important;
+}
+
+.TridactylStatusIndicator::before {
+    content: "?";
+}
+
+.TridactylStatusIndicator.TridactylModenormal::before {
+    content: "BROWSE";
+}
+
+.TridactylStatusIndicator.TridactylModeinput::before {
+    content: "NORMAL";
+}
+
+.TridactylStatusIndicator.TridactylModeinsert::before {
+    content: "INSERT";
+}
+
+.TridactylStatusIndicator.TridactylModevisual::before,
+.TridactylStatusIndicator.TridactylModeeditorvisual::before {
+    content: "VISUAL";
+}
+
+.TridactylStatusIndicator.TridactylModeeditorvisualline::before {
+    content: "V-LINE";
+}
+
+.TridactylStatusIndicator.TridactylModeeditoroperator::before {
+    content: "OPERATOR";
+}
+
+.TridactylStatusIndicator.TridactylModehint::before {
+    content: "HINT";
+}
+
+.TridactylStatusIndicator.TridactylModeignore::before {
+    content: "IGNORE";
+}
+
+.TridactylStatusIndicator.TridactylModeex::before {
+    content: "EX";
+}
+
+/* Per-mode colours */
+.TridactylStatusIndicator.TridactylModenormal {
+    background: #313244 !important;
+    color: #cdd6f4 !important;
+    border-color: #585b70 !important;
+}
+
+.TridactylStatusIndicator.TridactylModeinput {
+    background: #1e66f5 !important;
+    color: #ffffff !important;
+}
+
+.TridactylStatusIndicator.TridactylModeinsert {
+    background: #40a02b !important;
+    color: #ffffff !important;
+}
+
+.TridactylStatusIndicator.TridactylModevisual,
+.TridactylStatusIndicator.TridactylModeeditorvisual,
+.TridactylStatusIndicator.TridactylModeeditorvisualline {
+    background: #8839ef !important;
+    color: #ffffff !important;
+}
+
+.TridactylStatusIndicator.TridactylModeeditoroperator {
+    background: #df8e1d !important;
+    color: #111111 !important;
+}
+
+.TridactylStatusIndicator.TridactylModehint {
+    background: #d20f39 !important;
+    color: #ffffff !important;
+}
+
+.TridactylStatusIndicator.TridactylModeignore {
+    background: #6c6f85 !important;
+    color: #ffffff !important;
+}
