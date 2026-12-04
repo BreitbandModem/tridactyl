@@ -308,6 +308,17 @@ Each step is independently shippable and leaves the local suite green.
    never inserting tab characters into rich text. All validated against
    real ProseMirror (model clean, re-render survives). Deferred: `dfx`
    and `ctx`, multi-line indent, `R`, regex/smartcase search, `gn`.
+9. **Quote and exit refinements: landed.** (a) Leaving visual or visual
+   line mode deselects as in Vim: Escape collapses onto the selection's
+   caret end, or into the focus line's start for line selections,
+   whose block-range selection has no text-level caret; yank collapses
+   to the yanked text's start. (b) `i\``/`a\`` gained the on-line jump
+   the other objects have: a caret before a code span on its line takes
+   it, with a literal backtick pair on the line winning over a span
+   further along. (c) Quote pairing now recognizes pairs that smart
+   quotes misdirect: a quote typed after a word character becomes
+   close-shaped - Jira turns i"abc" into i”abc” - so a close-shaped
+   quote with none open starts a pair instead of being skipped.
 
 ## 7. Risks and open questions
 

@@ -53,10 +53,16 @@ test("V selects whole rich-text blocks across a heading and empty paragraph", as
     expect(await bounds()).toEqual([1, 4, 1, 4])
     await driver.actions().sendKeys("k", "k", "k").perform()
     expect(await bounds()).toEqual([0, 2, 2, 0])
+    // Leaving visual line mode deselects into the focus line's start.
     await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await bounds()).toEqual([0, 2, 2, 0])
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await bounds()).toEqual([0, 2, 2, 0])
+    expect(await driver.executeScript<[boolean, string, number]>(`
+        const selection = document.getSelection()
+        return [
+            selection.isCollapsed,
+            selection.focusNode ? selection.focusNode.textContent : null,
+            selection.focusOffset,
+        ]
+    `)).toEqual([true, "Title", 0])
     expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(html)
 })
 
@@ -78,9 +84,8 @@ test("V selects complete textarea lines, including their newline", async () => {
     expect(await selection()).toEqual([6, 16, "forward"])
     await driver.actions().sendKeys("k", "k").perform()
     expect(await selection()).toEqual([0, 11, "backward"])
+    // Leaving visual line mode deselects into the focus line's start.
     await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await selection()).toEqual([0, 11, "backward"])
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await selection()).toEqual([0, 11, "backward"])
+    expect(await selection()).toEqual([0, 0, "forward"])
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("alpha\nbeta\ngamma")
 })
