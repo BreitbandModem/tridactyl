@@ -35,6 +35,8 @@ async function openEditor(driver: Driver): Promise<string> {
 }
 async function clipboard(driver: Driver, url: string): Promise<string> {
     await driver.get(url)
+    // The content script needs a moment after navigation before tri exists.
+    await driver.wait(() => driver.executeScript<boolean>("return Boolean(window.tri)"), 10000)
     return driver.executeScript<string>('return tri.excmds.getclip()')
 }
 

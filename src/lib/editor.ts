@@ -839,6 +839,7 @@ const blockLocalMotions = new Set([
     "next_paragraph",
     "half_page_up",
     "half_page_down",
+    "matching_bracket",
     "document_start",
     "document_end",
 ])
@@ -1060,6 +1061,13 @@ function blockMotionTarget(
             return blockHalfPagePoint(e, model, -10)
         case "half_page_down":
             return blockHalfPagePoint(e, model, 10)
+        case "matching_bracket": {
+            // Pairs can span blocks: search the whole-editor raw text.
+            const global = editorTextModel(e, model)
+            if (!global) return null
+            const target = bracketTarget(global.text, global.caret)
+            return target === null ? null : globalPoint(global, target)
+        }
         case "document_start":
             return { block: editorBlocks(e)[0], offset: 0 }
         case "document_end": {
@@ -1079,6 +1087,57 @@ function setBlockCaret(e: HTMLElement, point: BlockPoint): boolean {
     const selection = e.ownerDocument.getSelection()
     selection.setBaseAndExtent(node, offset, node, offset)
     return true
+}
+
+/**
+ * Raw text of the whole editor, built from block texts joined by newlines.
+ * One TreeWalker per block, no selection renders. Serves the few semantics
+ * that span blocks (quote and paren pairs, %) which block-local text cannot
+ * express. Offsets in this text map back to blocks via blockStarts.
+ */
+function editorTextModel(
+    e: HTMLElement,
+    model: BlockCaretModel,
+): { text: string; blocks: HTMLElement[]; blockStarts: number[]; caret: number } | null {
+    const blocks = editorBlocks(e)
+    const index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    const blockStarts: number[] = []
+    let text = ""
+    for (const block of blocks) {
+        blockStarts.push(text.length)
+        text += buildBlockText(block).text + "\n"
+    }
+    return {
+        text,
+        blocks,
+        blockStarts,
+        caret: blockStarts[index] + model.textOffset,
+    }
+}
+
+/** Map an offset in the whole-editor raw text to a block-local point. */
+function globalPoint(
+    global: { blocks: HTMLElement[]; blockStarts: number[] },
+    offset: number,
+): BlockPoint {
+    let index = 0
+    for (let i = 0; i < global.blockStarts.length; i++) {
+        if (global.blockStarts[i] <= offset) index = i
+        else break
+    }
+    const block = global.blocks[index]
+    const text = buildBlockText(block).text
+    return { block, offset: Math.max(0, Math.min(offset - global.blockStarts[index], text.length)) }
+}
+
+/** DOM position for an offset in the whole-editor raw text. */
+function globalPointToDom(
+    global: { blocks: HTMLElement[]; blockStarts: number[] },
+    offset: number,
+): [Node, number] {
+    const point = globalPoint(global, offset)
+    return blockPointToDom(point.block, point.offset)
 }
 
 /** Move the caret to a Vim motion target in input mode. */
@@ -1411,6 +1470,26 @@ function visualTextObject(
     find: (text: string, caret: number) => TextPair | null,
     around: boolean,
 ): boolean {
+    if (e?.isContentEditable) {
+        // Quote and paren pairs can span blocks: search the whole-editor
+        // raw text, then map both endpoints back to their blocks.
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode ||
+            !e.contains(selection.focusNode)) return false
+        const model = blockCaret(e)
+        if (!model) return false
+        const global = editorTextModel(e, model)
+        if (!global) return false
+        const pair = find(global.text, global.caret)
+        if (!pair) return false
+        const bounds: TextPair = around ? [pair[0], pair[1] + 1] : [pair[0] + 1, pair[1]]
+        const [startNode, startOffset] = globalPointToDom(global, bounds[0])
+        const [endNode, endOffset] = globalPointToDom(global, bounds[1])
+        if (!startNode || !endNode || !e.contains(startNode) || !e.contains(endNode))
+            return false
+        selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+        return true
+    }
     return visualTextRange(e, (text, caret) => {
         const pair = find(text, caret)
         return pair ? around ? [pair[0], pair[1] + 1] : [pair[0] + 1, pair[1]] : null
@@ -1427,15 +1506,15 @@ function visualTextRange(
         if (!selection?.anchorNode || !selection.focusNode ||
             !e.contains(selection.focusNode)) return false
         const selected = !selection.isCollapsed
-        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
-        const [text] = getContentEditableValues(e)
-        if (text === null) return false
-        selection.setBaseAndExtent(e, 0, focusNode, focusOffset)
-        const caret = selection.toString().length
-        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-        const selectionBounds = bounds(text, caret, selected)
+        const model = blockCaret(e)
+        if (!model) return false
+        const selectionBounds = bounds(model.text, model.textOffset, selected)
         if (!selectionBounds) return false
-        setContentEditableValues(e, null, ...selectionBounds)
+        const [startNode, startOffset] = blockPointToDom(model.block, selectionBounds[0])
+        const [endNode, endOffset] = blockPointToDom(model.block, selectionBounds[1])
+        if (!startNode || !endNode || !e.contains(startNode) || !e.contains(endNode))
+            return false
+        selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
         return true
     }
     return applyToElem(e, input => {
@@ -1946,11 +2025,15 @@ function changeWordTarget(text: string, start: number): number {
 
 function selectChangeWord(e: HTMLElement): boolean {
     if (e.isContentEditable) {
-        const [text, start] = getContentEditableValues(e)
-        if (text === null) return false
-        const end = changeWordTarget(text, start)
-        if (end === start) return false
-        setContentEditableValues(e, null, start, end)
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const model = blockCaret(e)
+        if (!model) return false
+        const end = changeWordTarget(model.text, model.textOffset)
+        if (end === model.textOffset) return false
+        const [node, offset] = blockPointToDom(model.block, end)
+        if (!node || !e.contains(node)) return false
+        selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
         return true
     }
     return applyToElem(e, input => {
