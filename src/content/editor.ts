@@ -34,7 +34,6 @@ const editorModeTransitions: Record<string, ModeName> = {
 const editorExitTransitions: Record<string, ModeName> = {
     visual_delete: "input",
     visual_change: "insert",
-    visual_line_delete: "input",
     visual_line_change: "insert",
 }
 
