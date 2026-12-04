@@ -285,6 +285,8 @@ export class default_config {
         aw: "text.visual_around_word",
         iW: "text.visual_inside_big_word",
         aW: "text.visual_around_big_word",
+        ">": "text.visual_indent",
+        "<": "text.visual_outdent",
     }
 
     /** Select whole editor lines. Enter with `bind --mode=input V text.visual_line_start`. */
@@ -299,6 +301,8 @@ export class default_config {
         c: "text.visual_line_change",
         y: "text.visual_line_yank",
         p: "text.visual_line_put",
+        ">": "text.visual_line_indent",
+        "<": "text.visual_line_outdent",
     }
 
     /** Follow-up motions for opt-in `d`/`c` editor operators. */
