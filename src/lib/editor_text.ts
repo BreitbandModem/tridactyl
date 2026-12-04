@@ -53,6 +53,32 @@ export function visibleLineEnd(text: string, caret: number): number {
     return end
 }
 
+/** Vim f/t/F/T: the next or previous occurrence of a character on the
+ * caret's logical line. t/T stop one short of it. A repeat (; or ,)
+ * must move past the occurrence a t/T already sits next to, so its
+ * search starts one further out. Misses return null. */
+export function vimFindTarget(
+    text: string,
+    caret: number,
+    char: string,
+    kind: "f" | "t" | "F" | "T",
+    repeat = false,
+): number | null {
+    const [lineStart, lineEnd] = lineBounds(text, caret)
+    if (kind === "f" || kind === "t") {
+        const search = caret + (repeat && kind === "t" ? 2 : 1)
+        const index = text.indexOf(char, search)
+        if (index < 0 || index >= lineEnd) return null
+        // t on an occurrence right after the caret stays put, as in Vim.
+        return kind === "f" ? index : Math.max(caret, index - 1)
+    }
+    const search = caret - (repeat && kind === "T" ? 2 : 1)
+    const index = text.lastIndexOf(char, search)
+    if (index < lineStart || index < 0) return null
+    // T on an occurrence right before the caret stays put.
+    return kind === "F" ? index : Math.min(caret, index + 1)
+}
+
 export function firstNonBlank(text: string, start: number, end: number): number {
     while (start < end && (text[start] === " " || text[start] === "\t")) start++
     return start

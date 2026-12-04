@@ -32,6 +32,15 @@ bind --mode=input $ text.vim_motion line_end
 bind --mode=input % text.vim_motion matching_bracket
 bind --mode=input { text.vim_motion previous_paragraph
 bind --mode=input } text.vim_motion next_paragraph
+# f/t/F/T jump to a character on the line; ; and , repeat or reverse.
+bind --mode=input f text.vim_find
+bind --mode=input t text.vim_till
+bind --mode=input F text.vim_find_backward
+bind --mode=input T text.vim_till_backward
+bind --mode=input ; text.vim_find_repeat
+bind --mode=input , text.vim_find_repeat_reverse
+# r replaces the character under the caret.
+bind --mode=input r text.vim_replace
 bind --mode=input gg text.vim_motion document_start
 bind --mode=input G text.vim_motion document_end
 bind --mode=input <C-u> text.vim_motion half_page_up

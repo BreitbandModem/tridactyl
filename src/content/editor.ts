@@ -7,6 +7,7 @@ import {
 import * as DOM from "@src/lib/dom"
 import * as _EditorCmds from "@src/lib/editor"
 import { contentState, ModeName } from "@src/content/state_content"
+import * as editorcharmode from "@src/parsers/editorcharmode"
 
 let unnamedRegister: { text: string; linewise: boolean } | null = null
 
@@ -25,7 +26,17 @@ const editorModeTransitions: Record<string, ModeName> = {
     open_above: "insert",
     operator_start: "editoroperator",
     operator_cancel: "input",
+    vim_char_cancel: "input",
 }
+
+// Editor commands that, on success, wait for one captured character.
+const editorCharArms = new Set([
+    "vim_find",
+    "vim_till",
+    "vim_find_backward",
+    "vim_till_backward",
+    "vim_replace",
+])
 
 // Commands that END a mode that blocks unmapped keys. They end it whether
 // they succeed or not: a failed delete or yank edits nothing, but the mode
@@ -35,6 +46,7 @@ const editorExitTransitions: Record<string, ModeName> = {
     visual_delete: "input",
     visual_change: "insert",
     visual_line_change: "insert",
+    vim_char_apply: "input",
 }
 
 // Commands whose result is text for the unnamed register and clipboard.
@@ -61,7 +73,11 @@ export const EditorCmds = new Proxy(_EditorCmds, {
                 const command = typeof property === "string" ? property : ""
                 if (result && editorModeTransitions[command])
                     contentState.mode = editorModeTransitions[command]
-                else if (command === "operator_apply") {
+                else if (result && editorCharArms.has(command)) {
+                    // f/t/F/T/r: capture the next key as the character.
+                    editorcharmode.arm("text.vim_char_apply")
+                    contentState.mode = "editorchar"
+                } else if (command === "operator_apply") {
                     if (result && typeof result === "object" && result.operator === "y")
                         return yank(result.text, result.linewise)
                     // The operator is over, succeeded or not: a failure
