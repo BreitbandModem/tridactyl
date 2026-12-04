@@ -60,11 +60,10 @@ bind --mode=input G text.vim_motion document_end
 bind --mode=input <C-u> text.vim_motion half_page_up
 bind --mode=input <C-d> text.vim_motion half_page_down
 
-# Operator-pending d/c/y. Remove the earlier direct dw experiment first.
 # Operator-pending d/c/y. Any key that cannot extend the operator
 # cancels it, as in Vim; Escape also cancels. The mode supplies w, b,
 # e/E, ge/gE, 0, ^, $, %, {, }, gg, G, C-u/C-d, d/c/y line doubling,
-# and the iw/aw/iW/aW/i(/a(/i"/a" objects.
+# and the iw/aw/iW/aW/i(/a(/i"/a"/i'/a'/i`/a` objects.
 unbind --mode=input dw
 bind --mode=input d text.operator_start d
 bind --mode=input c text.operator_start c

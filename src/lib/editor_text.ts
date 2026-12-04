@@ -281,21 +281,31 @@ export function closestPair(text: string, caret: number, pairs: TextPair[]): Tex
         .sort((a, b) => a[0] - b[0])[0] || null
 }
 
-export function quotePair(text: string, caret: number): TextPair | null {
+const quoteFamilies: Record<string, { ascii: string, curlyOpen?: string, curlyClose?: string }> = {
+    "\"": { ascii: "\"", curlyOpen: "“", curlyClose: "”" },
+    "'": { ascii: "'", curlyOpen: "‘", curlyClose: "’" },
+    "`": { ascii: "`" },
+}
+
+export function quotePair(text: string, caret: number, quote = "\""): TextPair | null {
+    const family = quoteFamilies[quote]
+    if (!family) return null
     const pairs: Array<[number, number]> = []
     let ascii: number | null = null
     let curly: number | null = null
     for (let i = 0; i < text.length; i++) {
         const char = text[i]
-        if (char !== '"' && char !== "“" && char !== "”") continue
+        if (char !== family.ascii &&
+            !(family.curlyOpen !== undefined && (char === family.curlyOpen || char === family.curlyClose)))
+            continue
         if (escapedAt(text, i)) continue
-        if (char === '"') {
+        if (char === family.ascii) {
             if (ascii === null) ascii = i
             else {
                 pairs.push([ascii, i])
                 ascii = null
             }
-        } else if (char === "“") {
+        } else if (char === family.curlyOpen) {
             if (curly === null) curly = i
         } else if (curly !== null) {
             pairs.push([curly, i])

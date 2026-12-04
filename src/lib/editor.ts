@@ -892,6 +892,20 @@ export const visual_around_quotes = (e: HTMLElement) => visualTextObject(e, quot
 export const visual_inside_parens = (e: HTMLElement) => visualTextObject(e, parenPair, false)
 export const visual_around_parens = (e: HTMLElement) => visualTextObject(e, parenPair, true)
 
+/** Single quotes: ASCII, with Jira-style curly ‘’ as their open and close. */
+const singleQuotePair = (text: string, caret: number) => quotePair(text, caret, "'")
+
+/** Backticks have no curly variants. */
+const backtickPair = (text: string, caret: number) => quotePair(text, caret, "`")
+
+/** Select inside an enclosing single-quoted string. */
+export const visual_inside_single_quotes = (e: HTMLElement) => visualTextObject(e, singleQuotePair, false)
+export const visual_around_single_quotes = (e: HTMLElement) => visualTextObject(e, singleQuotePair, true)
+
+/** Select inside an enclosing backtick-quoted string. */
+export const visual_inside_backticks = (e: HTMLElement) => visualTextObject(e, backtickPair, false)
+export const visual_around_backticks = (e: HTMLElement) => visualTextObject(e, backtickPair, true)
+
 export const visual_inside_word = (e: HTMLElement) =>
     visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, false, false, selected))
 export const visual_around_word = (e: HTMLElement) =>
@@ -1724,6 +1738,10 @@ const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
     around_parens: e => visualTextObject(e, parenPair, true),
     inside_quotes: e => visualTextObject(e, quotePair, false),
     around_quotes: e => visualTextObject(e, quotePair, true),
+    inside_single_quotes: e => visualTextObject(e, singleQuotePair, false),
+    around_single_quotes: e => visualTextObject(e, singleQuotePair, true),
+    inside_backticks: e => visualTextObject(e, backtickPair, false),
+    around_backticks: e => visualTextObject(e, backtickPair, true),
     inside_word: visual_inside_word,
     around_word: visual_around_word,
     inside_big_word: visual_inside_big_word,
