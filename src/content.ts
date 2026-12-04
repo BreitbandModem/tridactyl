@@ -435,7 +435,13 @@ function addStatusIndicator() {
 
         if (
             dom.isTextEditable(activeElement()) &&
-            !["input", "ignore"].includes(mode)
+            ![
+                "input",
+                "ignore",
+                "editorvisual",
+                "editorvisualline",
+                "editoroperator",
+            ].includes(mode)
         ) {
             result = "insert"
             // this doesn't work; statusIndicator.style is full of empty string
