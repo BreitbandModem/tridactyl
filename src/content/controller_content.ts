@@ -14,6 +14,7 @@ import {
 
 import * as hinting from "@src/content/hinting"
 import * as gobblemode from "@src/parsers/gobblemode"
+import * as editorcharmode from "@src/parsers/editorcharmode"
 import * as generic from "@src/parsers/genericmode"
 import * as nmode from "@src/parsers/nmode"
 import * as Messaging from "@src/lib/messaging"
@@ -176,6 +177,7 @@ function* ParserController() {
         editorvisual: keys => generic.parser("editorvisualmaps", keys, false),
         editorvisualline: keys => generic.parser("editorvisuallinemaps", keys, false),
         editoroperator: keys => generic.parser("editoroperatormaps", keys, false),
+        editorchar: keys => editorcharmode.parser(keys),
         nmode: nmode.parser,
     }
 
@@ -238,7 +240,8 @@ function* ParserController() {
                     currentMode !== "input" &&
                     currentMode !== "editorvisual" &&
                     currentMode !== "editorvisualline" &&
-                    currentMode !== "editoroperator"
+                    currentMode !== "editoroperator" &&
+                    currentMode !== "editorchar"
                 ) {
                     if (textEditable) {
                         if (currentMode !== "insert") {
@@ -251,7 +254,8 @@ function* ParserController() {
                     (currentMode === "input" ||
                         currentMode === "editorvisual" ||
                         currentMode === "editorvisualline" ||
-                        currentMode === "editoroperator") &&
+                        currentMode === "editoroperator" ||
+                        currentMode === "editorchar") &&
                     !textEditable
                 ) {
                     contentState.mode = "normal"

@@ -12,6 +12,7 @@ export type ModeName =
     | "editorvisual"
     | "editorvisualline"
     | "editoroperator"
+    | "editorchar"
     | "nmode"
 
 export class PrevInput {
