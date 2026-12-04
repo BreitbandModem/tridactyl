@@ -105,7 +105,7 @@ test('ci" enters insert mode and replaces only the quoted contents', async () =>
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe('say “new” end')
 })
 
-test("Escape cancels an operator without editing the field", async () => {
+test("an unsupported key cancels the pending operator without editing the field", async () => {
     const driver = await getDriver()
     await openEditor(driver, "plain")
     await driver.executeScript(`
@@ -116,7 +116,24 @@ test("Escape cancels an operator without editing the field", async () => {
     await driver.actions().sendKeys("d").perform()
     await driver.actions().sendKeys("q").perform()
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("keep")
+    // The abort returned to input mode by itself: editing continues
+    // without Escape.
+    await driver.actions().sendKeys("i").perform()
+    await driver.actions().sendKeys("x").perform()
+    expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("kexep")
+})
+
+test("Escape cancels a pending operator without editing the field", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "plain")
+    await driver.executeScript(`
+        const editor = document.getElementById("plain")
+        editor.value = "keep"
+        editor.setSelectionRange(2, 2)
+    `)
+    await driver.actions().sendKeys("d").perform()
     await driver.actions().sendKeys(Key.ESCAPE).perform()
+    expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("keep")
     await driver.actions().sendKeys("i").perform()
     await driver.actions().sendKeys("x").perform()
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("kexep")
