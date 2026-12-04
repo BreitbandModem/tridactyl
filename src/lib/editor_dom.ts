@@ -83,6 +83,18 @@ export function unitContentEnd(unit: HTMLElement): [Node, number] {
         : [unit, unit.childNodes.length]
 }
 
+/** A block with no visible text. Editor placeholder text does not count:
+ * this is what a page's Enter at the start of a line opens above the
+ * pushed-down text. */
+export function blockIsEmpty(block: HTMLElement): boolean {
+    return !buildBlockText(block).text.trim()
+}
+
+/** A unit whose blocks all have no visible text. */
+export function unitIsEmpty(unit: HTMLElement): boolean {
+    return editorBlocks(unit).every(blockIsEmpty)
+}
+
 /**
  * The line immediately above a block, but only when pressing Enter at its end
  * will create a new line in the same context. Reaching from a paragraph into

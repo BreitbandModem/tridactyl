@@ -21,13 +21,21 @@ function yank(text: string, linewise: boolean) {
 // selection.
 const editorModeTransitions: Record<string, ModeName> = {
     visual_line_start: "editorvisualline",
-    visual_delete: "input",
-    visual_change: "insert",
-    visual_line_change: "insert",
     open_below: "insert",
     open_above: "insert",
     operator_start: "editoroperator",
     operator_cancel: "input",
+}
+
+// Commands that END a mode that blocks unmapped keys. They end it whether
+// they succeed or not: a failed delete or yank edits nothing, but the mode
+// that captured the key must not outlive the key meant to finish it, or
+// the user is stranded until Escape.
+const editorExitTransitions: Record<string, ModeName> = {
+    visual_delete: "input",
+    visual_change: "insert",
+    visual_line_delete: "input",
+    visual_line_change: "insert",
 }
 
 // Commands whose result is text for the unnamed register and clipboard.
@@ -54,14 +62,23 @@ export const EditorCmds = new Proxy(_EditorCmds, {
                 const command = typeof property === "string" ? property : ""
                 if (result && editorModeTransitions[command])
                     contentState.mode = editorModeTransitions[command]
-                else if (command === "operator_apply" && result) {
-                    if (typeof result === "object" && result.operator === "y")
+                else if (command === "operator_apply") {
+                    if (result && typeof result === "object" && result.operator === "y")
                         return yank(result.text, result.linewise)
+                    // The operator is over, succeeded or not: a failure
+                    // must leave the user where keys still work.
                     contentState.mode = result === "c" ? "insert" : "input"
-                } else if (command === "visual_line_yank" && result !== null)
-                    return yank(result, true)
-                else if (editorYankCommands.has(command) && result !== null)
-                    return yank(result, false)
+                } else if (command === "visual_line_yank") {
+                    if (result !== null) return yank(result, true)
+                    contentState.mode = "input"
+                } else if (editorYankCommands.has(command)) {
+                    if (result !== null) return yank(result, false)
+                    // A failed visual_yank ends visual mode like a failed
+                    // delete; yank_to_line_end runs in input mode and
+                    // changes nothing on failure.
+                    if (command === "visual_yank") contentState.mode = "input"
+                } else if (editorExitTransitions[command])
+                    contentState.mode = editorExitTransitions[command]
                 return result
             }
         }

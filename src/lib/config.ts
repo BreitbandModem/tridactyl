@@ -321,6 +321,7 @@ export class default_config {
         "<C-u>": "text.operator_apply half_page_up",
         "<C-d>": "text.operator_apply half_page_down",
         d: "text.operator_apply line",
+        c: "text.operator_apply line",
         "i(": "text.operator_apply inside_parens",
         "a(": "text.operator_apply around_parens",
         "i\"": "text.operator_apply inside_quotes",
