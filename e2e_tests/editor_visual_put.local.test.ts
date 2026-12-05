@@ -11,9 +11,12 @@ jest.setTimeout(35000)
 // replaces the touched line units, and over selected whole lines a
 // charwise register makes the first unit its text and removes the rest.
 
-const server = createServer((_request, response) => {
+const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html")
-    response.end('<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p><p>gamma delta</p><p>epsilon</p></div><textarea id="plain"></textarea>')
+    const markup = request.url === "/only"
+        ? '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p></div><textarea id="plain"></textarea>'
+        : '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p><p>gamma delta</p><p>epsilon</p></div><textarea id="plain"></textarea>'
+    response.end(markup)
 })
 
 beforeAll(async () => {
@@ -24,7 +27,7 @@ afterAll(async () => {
 })
 afterEach(quitDrivers)
 
-async function openEditor(driver: Driver) {
+async function openEditor(driver: Driver, path = "/") {
     await driver.executeScript(`
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
@@ -35,7 +38,7 @@ async function openEditor(driver: Driver) {
             await tri.config.set("inputmodeblockunmapped", "true")
         })()
     `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
+    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)
 }
 
 async function primeRegister(driver: Driver, linewise: boolean) {
@@ -140,6 +143,30 @@ test("a charwise register over several selected lines removes the rest", async (
     await driver.actions().sendKeys("p").perform()
     await driver.sleep(400)
     expect(await richLines(driver)).toEqual(["alpha beta", "NEW"])
+})
+
+test("a linewise register replaces the only line instead of dropping it", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "/only")
+    await primeRegister(driver, true)
+    await openRich(driver, 0, 2)
+    await driver.actions().sendKeys("V").perform()
+    await driver.actions().sendKeys("p").perform()
+    await driver.sleep(400)
+    expect(await richLines(driver)).toEqual(["NEW"])
+})
+
+test("a linewise register replaces every selected line, first to last", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await primeRegister(driver, true)
+    await openRich(driver, 0, 2)
+    await driver.actions().sendKeys("V").perform()
+    await driver.actions().sendKeys("j").perform()
+    await driver.actions().sendKeys("j").perform()
+    await driver.actions().sendKeys("p").perform()
+    await driver.sleep(400)
+    expect(await richLines(driver)).toEqual(["NEW"])
 })
 
 test("a linewise register replaces selected textarea lines", async () => {

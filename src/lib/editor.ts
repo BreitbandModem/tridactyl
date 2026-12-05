@@ -38,6 +38,7 @@ import {
     motionTarget,
     parenPair,
     quotePair,
+    searchWrapIndex,
     vimFindTarget,
     vimMotions,
     vimWordTarget,
@@ -913,10 +914,31 @@ function isCodeSpan(node: Node): node is HTMLElement {
             (node.nodeName === "SPAN" && node.classList.contains("code")))
 }
 
+/** The elements immediately either side of the caret boundary, for a
+ * selection the browser anchored on a parent element or in a text
+ * node: the children around the offset, or the text node's siblings
+ * at its edges. */
+function caretBoundaryElements(node: Node, offset: number): HTMLElement[] {
+    const candidates: Node[] = []
+    if (node.nodeType === Node.ELEMENT_NODE) {
+        const children = node.childNodes
+        candidates.push(children[offset - 1], children[offset])
+    } else {
+        const length = node.nodeType === Node.TEXT_NODE
+            ? node.textContent.length : 0
+        if (offset === 0) candidates.push(node.previousSibling)
+        if (offset === length) candidates.push(node.nextSibling)
+    }
+    return candidates.filter((candidate): candidate is HTMLElement =>
+        candidate instanceof HTMLElement && isCodeSpan(candidate))
+}
+
 /** The code span around the caret, if any: Jira and other rich editors
  * turn `text` into a code-marked element, so the delimiters become the
- * element itself. The caret counts as on the span when it is inside it
- * or directly before or after it. */
+ * element itself. The caret counts as on the span when it is inside
+ * it or directly before or after it, however the browser anchors the
+ * selection: on the parent element between children or in the text
+ * node next to the span. */
 function caretCodeSpan(e: HTMLElement): HTMLElement | null {
     const selection = e.ownerDocument.getSelection()
     if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
@@ -927,11 +949,9 @@ function caretCodeSpan(e: HTMLElement): HTMLElement | null {
         if (isCodeSpan(node)) return node
         node = node.parentNode
     }
-    const parent = selection.focusNode
-    if (parent instanceof HTMLElement && (parent === block || block.contains(parent))) {
-        const children = parent.childNodes
-        for (const candidate of [children[selection.focusOffset - 1], children[selection.focusOffset]])
-            if (candidate && isCodeSpan(candidate)) return candidate
+    if (selection.focusNode === block || block.contains(selection.focusNode)) {
+        const spans = caretBoundaryElements(selection.focusNode, selection.focusOffset)
+        if (spans.length) return spans[0]
     }
     return null
 }
@@ -997,7 +1017,9 @@ function visualBackticks(e: HTMLElement, around: boolean): boolean {
 export const visual_inside_backticks = (e: HTMLElement) => visualBackticks(e, false)
 export const visual_around_backticks = (e: HTMLElement) => visualBackticks(e, true)
 
-/** Vim's block object: any of (), {} or [], nested by type. */
+/** The block object: any of (), {} or [], nested by type - a
+ * deliberate superset of Vim, whose ib/ab are aliases for i(/a( only
+ * and whose braces are the separate iB/aB. */
 export const visual_inside_brackets = (e: HTMLElement) => visualTextObject(e, bracketPair, false)
 export const visual_around_brackets = (e: HTMLElement) => visualTextObject(e, bracketPair, true)
 
@@ -1366,7 +1388,11 @@ export function visual_line_yank(e: HTMLElement): string | null {
 
 /** Replace whole line units with linewise register text: delete the
  * units page-first, then paste the register lines where they stood -
- * below the preceding unit, or above the following one. */
+ * below the preceding unit, or above the following one. With neither
+ * to anchor on - the only line, the whole editor selected, or a page
+ * that re-rendered the surroundings - the first unit itself becomes
+ * the register's first line and the rest each open a line below it,
+ * so the register is never dropped after the deletion. */
 async function putOverUnits(
     e: HTMLElement,
     text: string,
@@ -1375,37 +1401,67 @@ async function putOverUnits(
 ): Promise<boolean> {
     const previous = firstUnit.previousElementSibling as HTMLElement | null
     const next = lastUnit.nextElementSibling as HTMLElement | null
-    const range = e.ownerDocument.createRange()
-    if (previous) {
-        // Text-level endpoints: element-level ones make Firefox strip
-        // neighboring whitespace. Element end only after trailing hard
-        // breaks and editor placeholders, so they go with the unit.
-        const [startNode, startOffset] = blockBoundary(lastEditorBlock(previous), true)
+    if (previous || next) {
+        const range = e.ownerDocument.createRange()
+        if (previous) {
+            // Text-level endpoints: element-level ones make Firefox strip
+            // neighboring whitespace. Element end only after trailing hard
+            // breaks and editor placeholders, so they go with the unit.
+            const [startNode, startOffset] = blockBoundary(lastEditorBlock(previous), true)
+            const [endNode, endOffset] = unitContentEnd(lastUnit)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+        } else {
+            const [startNode, startOffset] = blockBoundary(firstEditorBlock(firstUnit), false)
+            const [endNode, endOffset] = blockBoundary(firstEditorBlock(next), false)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+        }
+        const selection = e.ownerDocument.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        const deleted = await deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("delete"))
+        if (!deleted) return false
+        // The page may have re-rendered the surroundings: only trust units
+        // that survived.
+        if (previous?.isConnected) return putRichLinewise(e, text, false)
+        if (next?.isConnected) return putRichLinewise(e, text, true)
+    } else if (firstUnit !== lastUnit) {
+        // No sibling either side: deleting straight across the units
+        // would take the last block with them. Clear the units after
+        // the first instead, so the first survives to be pasted into.
+        const range = e.ownerDocument.createRange()
+        const [startNode, startOffset] = blockBoundary(lastEditorBlock(firstUnit), true)
         const [endNode, endOffset] = unitContentEnd(lastUnit)
         range.setStart(startNode, startOffset)
         range.setEnd(endNode, endOffset)
-    } else if (next) {
-        const [startNode, startOffset] = blockBoundary(firstEditorBlock(firstUnit), false)
-        const [endNode, endOffset] = blockBoundary(firstEditorBlock(next), false)
-        range.setStart(startNode, startOffset)
-        range.setEnd(endNode, endOffset)
-    } else {
-        const [startNode, startOffset] = blockBoundary(firstEditorBlock(firstUnit), false)
-        const [endNode, endOffset] = unitContentEnd(lastUnit)
-        range.setStart(startNode, startOffset)
-        range.setEnd(endNode, endOffset)
+        const selection = e.ownerDocument.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        if (!await deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("delete"))) return false
     }
-    const selection = e.ownerDocument.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
-    const deleted = await deleteRichSelection(e,
-        () => e.ownerDocument.execCommand("delete"))
-    if (!deleted) return false
-    // The page may have re-rendered the surroundings: only trust units
-    // that survived. An emptied editor has nowhere to paste.
-    if (previous?.isConnected) return putRichLinewise(e, text, false)
-    if (next?.isConnected) return putRichLinewise(e, text, true)
-    return false
+    // The register's lines go into the first unit: its content becomes
+    // the first line, each further one a newly opened line below it. A
+    // page that re-rendered even the first unit away still gets the
+    // text at the caret the deletion left behind.
+    const lines = text.replace(/\n$/, "").split("\n")
+    if (firstUnit.isConnected) selectUnitContent(e, firstUnit)
+    for (let i = 0; i < lines.length; i++) {
+        if (i === 0) {
+            if (lines[i]) {
+                if (!e.ownerDocument.execCommand("insertText", false, lines[i]))
+                    return false
+            } else if (!e.ownerDocument.execCommand("delete")) return false
+        } else {
+            if (!await openLine(e, false)) return false
+            if (lines[i] &&
+                !e.ownerDocument.execCommand("insertText", false, lines[i]))
+                return false
+        }
+    }
+    return true
 }
 
 /** Select a unit's whole content, from its first block's start to its
@@ -1493,8 +1549,10 @@ export function visual_line_put(
             selection.addRange(range)
             if (!await deleteRichSelection(e,
                 () => e.ownerDocument.execCommand("delete"))) return false
-            if (!firstUnit.isConnected) return false
-            selectUnitContent(e, firstUnit)
+            // A page that re-rendered the first unit away with the rest
+            // still gets the register text at the caret the deletion
+            // left behind.
+            if (firstUnit.isConnected) selectUnitContent(e, firstUnit)
             return e.ownerDocument.execCommand("insertText", false, text)
         })()
     }
@@ -1638,10 +1696,13 @@ export const vim_find_repeat_reverse = (e: HTMLElement) => findRepeat(e, true)
 const lastSearch = new WeakMap<HTMLElement, { query: string, backward: boolean }>()
 
 /** Select the next occurrence of a query, wrapping around like Vim's
- * wrapscan. The match is selected so it is visible, and the next search
- * starts at its edge, so n does not find it again. The last search is
- * left alone: only the prompting commands remember a new one, so n
- * always repeats the original direction and N always the opposite. */
+ * wrapscan: forward from just past the caret, or backward from the
+ * last match that ends at or before it, so the match the caret is
+ * inside or starts on is skipped. The match is selected so it is
+ * visible, and the next search starts at its edge, so n does not find
+ * it again. The last search is left alone: only the prompting commands
+ * remember a new one, so n always repeats the original direction and N
+ * always the opposite. */
 function searchEditor(e: HTMLElement, query: string, backward: boolean): boolean {
     if (!e || !query) return false
     if (e.isContentEditable) {
@@ -1673,12 +1734,8 @@ function searchEditor(e: HTMLElement, query: string, backward: boolean): boolean
         const from = backward
             ? Math.min(anchor, focus)
             : Math.max(anchor, focus) + (selection.isCollapsed ? 1 : 0)
-        const found = backward
-            ? text.lastIndexOf(query, Math.max(0, from - query.length))
-            : text.indexOf(query, from)
-        const index = found >= 0 ? found
-            : backward ? text.lastIndexOf(query) : text.indexOf(query)
-        if (index < 0) return false
+        const index = searchWrapIndex(text, query, from, backward)
+        if (index === null) return false
         const global = { blocks, blockStarts }
         const [anchorNode, anchorOffset] = globalPointToDom(global, index)
         const [focusNode, focusOffset] = globalPointToDom(global, index + query.length)
@@ -1694,12 +1751,8 @@ function searchEditor(e: HTMLElement, query: string, backward: boolean): boolean
         const collapsed = input.selectionStart === input.selectionEnd
         const from = backward ? input.selectionStart
             : collapsed ? input.selectionEnd + 1 : input.selectionEnd
-        const found = backward
-            ? value.lastIndexOf(query, Math.max(0, from - query.length))
-            : value.indexOf(query, from)
-        const index = found >= 0 ? found
-            : backward ? value.lastIndexOf(query) : value.indexOf(query)
-        if (index < 0) return false
+        const index = searchWrapIndex(value, query, from, backward)
+        if (index === null) return false
         input.setSelectionRange(index, index + query.length)
         return true
     })
@@ -1729,13 +1782,14 @@ function wordUnderCaret(e: HTMLElement): string | null {
     })
 }
 
-/** / : search forward for the words typed after the command. An empty
- * query repeats the last search, as Vim does. */
+/** / : search forward for the words typed after the command, matched
+ * literally rather than as a pattern. An empty query repeats the last
+ * search, as Vim does. */
 export function editor_search(e: HTMLElement, ...query: string[]): boolean {
     return searchFromPrompt(e, query.join(" "), false)
 }
 
-/** ? : search backward. */
+/** ? : search backward, the query likewise matched literally. */
 export function editor_search_backward(e: HTMLElement, ...query: string[]): boolean {
     return searchFromPrompt(e, query.join(" "), true)
 }
@@ -1765,14 +1819,17 @@ export function editor_search_previous(e: HTMLElement): boolean {
     return last ? searchEditor(e, last.query, !last.backward) : false
 }
 
-/** * : search forward for the word under the caret. */
+/** * : search forward for the word under the caret. The word is
+ * matched as a literal substring, not with Vim's word boundaries, so
+ * a search for "foo" also lands inside "foobar". */
 export const editor_search_word_forward = (e: HTMLElement) => {
     if (!e) return false
     const query = wordUnderCaret(e)
     return query === null ? false : searchAndRemember(e, query, false)
 }
 
-/** # : search backward for the word under the caret. */
+/** # : search backward for the word under the caret, likewise as a
+ * literal substring rather than with Vim's word boundaries. */
 export const editor_search_word_backward = (e: HTMLElement) => {
     if (!e) return false
     const query = wordUnderCaret(e)
@@ -1804,9 +1861,10 @@ export const editor_indent = (e: HTMLElement) =>
 export const editor_outdent = (e: HTMLElement) =>
     !e || !e.isContentEditable ? false : dispatchListKey(e, true)
 
-/** Visual > and < on one line: collapse to the line the selection
- * starts from, so the page's Tab cannot renest a whole selection, then
- * indent or outdent it. */
+/** Visual > and < on one line: collapse to a single line - the
+ * caret's for a character selection, the topmost for a line selection
+ * - so the page's Tab cannot renest a whole selection, then indent or
+ * outdent it. */
 function visualIndent(
     e: HTMLElement,
     block: HTMLElement | null,
@@ -1832,10 +1890,10 @@ export const visual_indent = (e: HTMLElement) =>
 export const visual_outdent = (e: HTMLElement) =>
     visualIndent(e, e ? caretBlock(e) : null, true)
 
-/** Visual line > : indent the first selected line. */
+/** Visual line > : indent the topmost selected line. */
 export const visual_line_indent = (e: HTMLElement) => visualLineIndent(e, false)
 
-/** Visual line < : outdent the first selected line. */
+/** Visual line < : outdent the topmost selected line. */
 export const visual_line_outdent = (e: HTMLElement) => visualLineIndent(e, true)
 
 function visualLineIndent(e: HTMLElement, shift: boolean): boolean | Promise<boolean> {
@@ -1843,7 +1901,10 @@ function visualLineIndent(e: HTMLElement, shift: boolean): boolean | Promise<boo
     const state = lineSelections.get(e)
     if (!state) return false
     const blocks = e.isContentEditable ? editorBlocks(e) : []
-    return visualIndent(e, blocks[Math.min(state.anchor, blocks.length - 1)] || null, shift)
+    // The topmost selected line, whichever end the selection started
+    // from: the page's Tab goes to one line only.
+    const first = Math.min(state.anchor, state.focus, blocks.length - 1)
+    return visualIndent(e, blocks[first] || null, shift)
 }
 
 function findRepeat(e: HTMLElement, reverse: boolean): boolean {

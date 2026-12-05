@@ -367,6 +367,33 @@ Each step is independently shippable and leaves the local suite green.
    exactly like Slack's, for operator c (both span layouts), visual c,
    and the typed replacement landing at the caret. C (delete to line
    end) keeps its own path and is not covered yet.
+13. **Review fixes: landed.** Five defects from a fresh diff review.
+   (a) Linewise visual p over the only line, every line, or any unit set
+   with no sibling anchor deleted the selection and then dropped the
+   register: `putOverUnits` required a surviving sibling to paste
+   against. It now clears only the units after the first and pastes the
+   register's lines into the surviving first unit, one opened line per
+   further line, so the register is never lost after the deletion.
+   (b) Backward search could not wrap from the first match:
+   `lastIndexOf(query, Math.max(0, from - len))` clamps to 0 and
+   re-finds the match at the very start of the text. The wrapscan
+   arithmetic now lives in the pure `searchWrapIndex`, tested from both
+   ends. The same clamp made `F`/`T` from the line's first character
+   "find" the character under the caret itself. (c) `editorchar` was
+   missing from the mode-display lists, so arming f/t/r showed INSERT
+   and the green insert ring; it now has its own CHAR label and ring
+   colour. (d) Visual line `>` took the anchor line rather than the
+   topmost selected one when the selection was reversed. (e) `i\``/`a\``
+   from a text-anchored caret directly after a code span declined: the
+   adjacency check only ran for element-anchored selections, while a
+   text node next to the span is the common browser anchor. Every fixed
+   path is pinned in its local suite; the new pure helpers
+   (`searchWrapIndex`, the `vimFindTarget` boundaries, bracket and quote
+   pairs) have unit tests in `editor_text.test.ts`, the first in that
+   module. Behaviour notes: `*`/`#` match the word as a literal
+   substring, not with Vim's word boundaries, and `ib`/`ab` take the
+   nearest of (), {} or [] - a deliberate superset of Vim's parens-only
+   ib/ab. The docstrings now say so.
 
 ## 7. Risks and open questions
 
