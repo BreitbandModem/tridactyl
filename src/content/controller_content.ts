@@ -268,8 +268,9 @@ function* ParserController() {
                     response,
                 )
 
-                if (!(keyevent instanceof MinimalKey) && response.isMatch)
+                if (response.isMatch && !(keyevent instanceof MinimalKey)) {
                     canceller.push(keyevent)
+                }
 
                 if (response.exstr) {
                     exstr = response.exstr
