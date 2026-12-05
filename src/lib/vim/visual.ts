@@ -414,6 +414,19 @@ function visualLineMove(e: HTMLElement, delta: number): boolean {
 export const visual_line_next = (e: HTMLElement) => visualLineMove(e, 1)
 export const visual_line_previous = (e: HTMLElement) => visualLineMove(e, -1)
 
+/** Extend a visual-line selection to the first or last line, as gg/G do
+ * in Vim: the anchor stays put and only the focus moves. */
+export function visual_line_motion(e: HTMLElement, motion?: string): boolean {
+    if (!e || !lineSelections.has(e)) return false
+    if (motion !== "document_start" && motion !== "document_end") return false
+    const count = e.isContentEditable ? editorBlocks(e).length :
+        applyToElem(e, input => lineStarts(input.value).length)
+    if (!count) return false
+    const state = lineSelections.get(e)
+    state.focus = motion === "document_start" ? 0 : count - 1
+    return renderLineSelection(e)
+}
+
 /** Swap the active linewise endpoint without changing the selected lines. */
 export function visual_line_swap_ends(e: HTMLElement): boolean {
     const state = e && lineSelections.get(e)
