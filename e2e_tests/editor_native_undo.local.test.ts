@@ -23,8 +23,8 @@ async function openEditor(driver: Driver, id: string) {
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
             await tri.config.set("inputmaps", "v", "mode editorvisual")
-            await tri.config.set("inputmaps", "u", "text.undo")
-            await tri.config.set("inputmaps", "<F10>", "text.redo")
+            await tri.config.set("inputmaps", "u", "vim.undo")
+            await tri.config.set("inputmaps", "<F10>", "vim.redo")
         })()
     `)
     await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)

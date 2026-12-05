@@ -31,6 +31,7 @@ import {
 
 import { CmdlineCmds } from "@src/content/commandline_cmds"
 import { EditorCmds } from "@src/content/editor"
+import { VimCmds } from "@src/content/vim"
 
 import { getSelection, activeElement } from "@src/lib/dom"
 
@@ -80,6 +81,7 @@ controller.setExCmds({
     "": excmds_content,
     ex: CmdlineCmds,
     text: EditorCmds,
+    vim: VimCmds,
     hint: hinting_content.getHintCommands(),
 })
 let modeAutocmdQueue = Promise.resolve()
@@ -279,6 +281,7 @@ window["tri"] = {
     controller,
     dom,
     editor,
+    vim: VimCmds,
     excmds,
     finding_content,
     hinting_content,

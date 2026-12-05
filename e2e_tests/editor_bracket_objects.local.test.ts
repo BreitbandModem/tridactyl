@@ -22,8 +22,8 @@ afterEach(quitDrivers)
 async function openEditor(driver: Driver, path: string) {
     await setEditorConfig(driver, {
         v: "mode editorvisual",
-        d: "text.operator_start d",
-        c: "text.operator_start c",
+        d: "vim.operator_start d",
+        c: "vim.operator_start c",
     })
     await openEditorPage(driver, pages.url(`/${path}`), "editor")
 }

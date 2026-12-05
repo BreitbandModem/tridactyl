@@ -24,9 +24,9 @@ async function openInput(driver: Driver) {
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
             for (const [key, command] of Object.entries({
-                h: "text.vim_backward_char", j: "text.vim_next_line",
-                k: "text.vim_previous_line", l: "text.vim_forward_char",
-                w: "text.vim_forward_word", b: "text.vim_backward_word",
+                h: "vim.backward_char", j: "vim.next_line",
+                k: "vim.previous_line", l: "vim.forward_char",
+                w: "vim.forward_word", b: "vim.backward_word",
             })) await tri.config.set("inputmaps", key, command)
         })()
     `)

@@ -5,6 +5,7 @@ const logger = new Logger("messaging")
 
 export type TabMessageType =
     | "editorfn_content"
+    | "editorfn_vim"
     | "excmd_content"
     | "controller_content"
     | "commandline_content"

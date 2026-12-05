@@ -12,6 +12,7 @@ import { messageTabChanges } from "@src/background/tab_changes"
 import * as excmds_background from "@src/.excmds_background.generated"
 import { CmdlineCmds } from "@src/background/commandline_cmds"
 import { EditorCmds } from "@src/background/editor"
+import { VimCmds } from "@src/background/vim"
 import * as convert from "@src/lib/convert"
 import * as config from "@src/lib/config"
 import * as dom from "@src/lib/dom"
@@ -70,6 +71,7 @@ controller.setExCmds({
     "": excmds_background,
     ex: CmdlineCmds,
     text: EditorCmds,
+    vim: VimCmds,
     hint: HintingCmds,
 })
 

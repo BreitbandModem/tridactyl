@@ -258,7 +258,7 @@ export class default_config {
     /** Motions for selecting text inside editable fields. Enter with `bind --mode=input v mode editorvisual`. */
     editorvisualmaps: Record<string, string> = editorVisualMaps
 
-    /** Select whole editor lines. Enter with `bind --mode=input V text.visual_line_start`. */
+    /** Select whole editor lines. Enter with `bind --mode=input V vim.visual_line_start`. */
     editorvisuallinemaps: Record<string, string> = editorVisualLineMaps
 
     /** Follow-up motions for opt-in `d`/`c` editor operators. */

@@ -17,7 +17,7 @@ test("o after a heading creates a separate editable block without changing the h
         await driver.executeScript(`
             return (async () => {
                 await tri.config.set("imaps", "<F8>", "mode input")
-                await tri.config.set("inputmaps", "o", "text.open_below")
+                await tri.config.set("inputmaps", "o", "vim.open_below")
                 await tri.config.set("inputmodeblockunmapped", "true")
             })()
         `)

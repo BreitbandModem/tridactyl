@@ -21,10 +21,10 @@ afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, path = "/") {
     await setEditorConfig(driver, {
-        y: "text.operator_start y",
-        Y: "text.yank_to_line_end",
+        y: "vim.operator_start y",
+        Y: "vim.yank_to_line_end",
         v: "mode editorvisual",
-        V: "text.visual_line_start",
+        V: "vim.visual_line_start",
     }, { inputmodeblockunmapped: "true" })
     await openEditorPage(driver, pages.url(path))
 }

@@ -32,9 +32,9 @@ async function open(driver: Driver) {
     await driver.executeScript(`
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "d", "text.operator_start d")
-            await tri.config.set("inputmaps", "D", "text.delete_to_line_end")
-            await tri.config.set("inputmaps", "x", "text.delete_under_caret")
+            await tri.config.set("inputmaps", "d", "vim.operator_start d")
+            await tri.config.set("inputmaps", "D", "vim.delete_to_line_end")
+            await tri.config.set("inputmaps", "x", "vim.delete_under_caret")
             await tri.config.set("inputmodeblockunmapped", "true")
         })()
     `)

@@ -20,27 +20,27 @@ afterEach(() => {
 })
 
 test("the character parser turns a printable key into the armed command", () => {
-    armChar("text.vim_char_apply")
+    armChar("vim.char_apply")
     expect(contentState.mode).toBe("editorchar")
     expect(charParser([new MinimalKey("x")])).toEqual({
         keys: [],
-        exstr: "text.vim_char_apply 120",
+        exstr: "vim.char_apply 120",
         isMatch: true,
     })
 })
 
 test("the character parser cancels on a non-character", () => {
-    armChar("text.vim_char_apply")
+    armChar("vim.char_apply")
     expect(charParser([new MinimalKey("ArrowDown")])).toEqual({
         keys: [],
-        exstr: "text.vim_char_cancel",
+        exstr: "vim.char_cancel",
         isMatch: true,
     })
     // The armed command is gone: a later character cancels instead of
     // running a command with an empty name.
     expect(charParser([new MinimalKey("x")])).toEqual({
         keys: [],
-        exstr: "text.vim_char_cancel",
+        exstr: "vim.char_cancel",
         isMatch: true,
     })
 })
@@ -58,7 +58,7 @@ test("leaving a transient editor mode clears its state", () => {
     const editor = document.createElement("div")
     document.body.append(editor)
     startOperator(editor, "d")
-    armChar("text.vim_char_apply")
+    armChar("vim.char_apply")
 
     onModeExit("editoroperator", "input")
     expect(pendingOperator(editor)).toBeNull()
@@ -66,7 +66,7 @@ test("leaving a transient editor mode clears its state", () => {
     onModeExit("editorchar", "input")
     expect(charParser([new MinimalKey("x")])).toEqual({
         keys: [],
-        exstr: "text.vim_char_cancel",
+        exstr: "vim.char_cancel",
         isMatch: true,
     })
 })
