@@ -3,13 +3,16 @@
  * unmapped editing keys are swallowed, and operator-pending cancels on
  * any key that cannot extend it. */
 
+import { contentState } from "@src/content/state_content"
 import * as config from "@src/lib/config"
 import type { MinimalKey, ParserResponse } from "@src/lib/keyseq"
 import {
+    editorCharCancelCommand,
     editorOperatorCancelCommand,
     isEditorBlockableKey,
     isEditorKeyDown,
 } from "@src/lib/vim/modes"
+import { cancelOperator } from "@src/lib/vim/operator"
 import * as generic from "./genericmode"
 
 function lastKey(keys: MinimalKey[]): MinimalKey | undefined {
@@ -65,4 +68,52 @@ export function operator(keys: MinimalKey[]): ParserResponse {
         exstr: editorOperatorCancelCommand,
         isMatch: isEditorBlockableKey(key),
     }
+}
+
+/** The text.* command waiting for a captured character (f/t/F/T/r). */
+let pendingCharCommand = ""
+
+/** Arm the one-character capture from the editor command proxy. The
+ * proxy switches to editorchar after the arming command succeeds. */
+export function armChar(command: string) {
+    pendingCharCommand = command
+    contentState.mode = "editorchar"
+}
+
+export function cancelChar() {
+    pendingCharCommand = ""
+}
+
+/** Clear the transient state owned by a mode that has just ended.
+ * Operator-pending may hand over to the character capture for dfx/ctx;
+ * that transition must keep the operator. */
+export function onModeExit(mode: string, nextMode: string) {
+    if (mode === "editoroperator" && nextMode !== "editorchar")
+        cancelOperator()
+    else if (mode === "editorchar") cancelChar()
+}
+
+/** Capture one character for the armed command. A real key is consumed:
+ * printable characters become the command's argument; any other key
+ * cancels. Bare modifiers, keyups and repeats are not keys. */
+export function charParser(keys: MinimalKey[]): ParserResponse {
+    const key = keys[0]
+    if (!key) return { keys: [], exstr: "", isMatch: false }
+    if (!isEditorKeyDown(key) || key.repeat)
+        return { keys: [], exstr: "", isMatch: false }
+    if (!pendingCharCommand) {
+        cancelChar()
+        return { keys: [], exstr: editorCharCancelCommand, isMatch: true }
+    }
+    if (key.isPrintable() && !key.ctrlKey && !key.altKey && !key.metaKey) {
+        const command = pendingCharCommand
+        cancelChar()
+        return {
+            keys: [],
+            exstr: `${command} ${key.key.codePointAt(0)}`,
+            isMatch: true,
+        }
+    }
+    cancelChar()
+    return { keys: [], exstr: editorCharCancelCommand, isMatch: true }
 }

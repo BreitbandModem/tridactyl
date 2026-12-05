@@ -15,7 +15,6 @@ import {
 
 import * as hinting from "@src/content/hinting"
 import * as gobblemode from "@src/parsers/gobblemode"
-import * as editorcharmode from "@src/parsers/editorcharmode"
 import * as editormodes from "@src/parsers/editormodes"
 import * as generic from "@src/parsers/genericmode"
 import * as nmode from "@src/parsers/nmode"
@@ -179,7 +178,7 @@ function* ParserController() {
         editorvisual: keys => editormodes.visual("editorvisualmaps", keys),
         editorvisualline: keys => editormodes.visual("editorvisuallinemaps", keys),
         editoroperator: editormodes.operator,
-        editorchar: keys => editorcharmode.parser(keys),
+        editorchar: editormodes.charParser,
         nmode: nmode.parser,
     }
 
