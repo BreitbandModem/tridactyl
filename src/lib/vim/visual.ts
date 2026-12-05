@@ -3,11 +3,8 @@
  * Re-exported by `editor.ts`, which keeps the `text.*` command surface
  * unchanged. */
 
-import {
-    applyToElem,
-    inputCaret,
-    inputSelectionEnds,
-} from "@src/lib/editor_utils"
+import { applyToElem } from "@src/lib/editor_utils"
+import { inputCaret, inputSelectionEnds } from "@src/lib/editor_caret"
 import {
     TextPair,
     bracketPair,

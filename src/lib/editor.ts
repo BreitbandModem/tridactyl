@@ -22,7 +22,6 @@
 
 import {
     applyToElem,
-    inputCaret,
     wrap_input,
     needs_text,
     getWordBoundaries,
@@ -30,6 +29,7 @@ import {
     rot13_helper,
     jumble_helper
 } from "@src/lib/editor_utils"
+import { inputCaret } from "@src/lib/editor_caret"
 import {
     changeWordTarget,
     lineBounds,
