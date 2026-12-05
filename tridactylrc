@@ -101,10 +101,10 @@ bind --mode=editorvisualline f composite hint ; focusinput
 # Vim-like mode labels and colours for the mode indicator.
 colourscheme vimstatus
 
-# Native editor history. Firefox may reserve Ctrl+R for Reload, so use F10.
+# Native editor history. Firefox may reserve Ctrl+R for Reload, so disable it in the settings.
 bind --mode=input u text.undo
-bind --mode=input <F10> text.redo
+bind --mode=input <C-r> text.redo
 
 # Jira Cloud uses its own Ctrl+Y handler; native execCommand redo misses it.
 # This synthetic page key works in the tested Jira editor but may be site-version-specific.
-bindurl ^https://[^/]*[.]atlassian[.]net/ --mode=input <F10> keyfeed --page <C-y>
+bindurl ^https://[^/]*[.]atlassian[.]net/ --mode=input <C-r> keyfeed --page <C-y>
