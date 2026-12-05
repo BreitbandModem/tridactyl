@@ -328,6 +328,20 @@ Each step is independently shippable and leaves the local suite green.
    priority, on-line jump) is unchanged. Slack's caret jump after `ci\``
    was left alone per decision: site-specific; undo/redo re-tested
    working, so no delegation change there either.
+11. **Re-anchored carets no longer strand the block model: landed.**
+   After Jira applies its own formatting - the closing backtick turning
+   \`text\` into a code span - the DOM selection can come back anchored
+   on an element above every block, the host or a wrapper, at an offset
+   between children. No block's text walk visits such an element, so
+   w/b (and every other block-model motion) declined while h/l, which
+   move the browser's own caret, still worked - the caret had to be
+   rescued with h/l first, exactly as reported from Jira. A shared
+   caretPoint now maps those anchors onto the first block at or after
+   the offset, or the last one before it, and both caretBlock and
+   blockCaret go through it, so cc/dd and the motions recover alike.
+   Reproduced and pinned in vim_motions with a host-anchored selection;
+   the PM sandbox (with a Jira-style backtick input rule added) still
+   behaves identically for ordinary carets.
 
 ## 7. Risks and open questions
 
