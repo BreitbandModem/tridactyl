@@ -13,7 +13,7 @@ jest.setTimeout(35000)
 const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8")
     const markup = request.url === "/rich"
-        ? '<div contenteditable="true" id="editor"><p>keep \'old\' tail</p><p>say <strong>\'bold </strong><em>and italic\'</em> done</p><p>code `x = 1` here</p><p>say ‘curly single’ done</p><p>see <code id="cs">let x = 1</code> now</p></div>'
+        ? '<div contenteditable="true" id="editor"><p>keep \'old\' tail</p><p>say <strong>\'bold </strong><em>and italic\'</em> done</p><p>code `x = 1` here</p><p>say ‘curly single’ done</p><p>see <code id="cs">let x = 1</code> now</p><p>adf <span class="code" spellcheck="false" id="csa">let y = 2</span> end</p></div>'
         : '<textarea id="editor"></textarea>'
     response.end(`<!doctype html>${markup}`)
 })
@@ -280,6 +280,92 @@ test("i` jumps to the first code span later on the caret's line", async () => {
         const range = document.getSelection().getRangeAt(0)
         return [range.startContainer.nodeName, range.startOffset, range.endOffset]
     `)).toEqual(["P", 1, 2])
+})
+
+test("i` and a` take Atlassian's span.code, the markup Jira really renders", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await driver.executeScript(`
+        const span = document.getElementById("csa")
+        const text = span.firstChild
+        document.getSelection().setBaseAndExtent(text, 4, text, 4)
+        return true
+    `)
+    await driver.actions().sendKeys("v").perform()
+    await driver.actions().sendKeys("i", "`").perform()
+    expect(await selectedText(driver)).toBe("let y = 2")
+    expect(await driver.executeScript<boolean>(`
+        const span = document.getElementById("csa")
+        const range = document.getSelection().getRangeAt(0)
+        return span.contains(range.startContainer) && span.contains(range.endContainer)
+    `)).toBe(true)
+    await driver.actions().sendKeys("v").perform()
+    await driver.actions().sendKeys("a", "`").perform()
+    expect(await driver.executeScript<[string, number, number]>(`
+        const span = document.getElementById("csa")
+        const range = document.getSelection().getRangeAt(0)
+        return [
+            range.startContainer.nodeName,
+            range.startOffset,
+            range.endOffset,
+        ]
+    `)).toEqual(["P", 1, 2])
+})
+
+test("ci` changes the contents of Jira's span.code", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await driver.executeScript(`
+        const span = document.getElementById("csa")
+        const text = span.firstChild
+        document.getSelection().setBaseAndExtent(text, 4, text, 4)
+        return true
+    `)
+    await driver.actions().sendKeys("c").perform()
+    await driver.sleep(60)
+    await driver.actions().sendKeys("i", "`").perform()
+    await driver.sleep(150)
+    await driver.actions().sendKeys("N", "E", "W").perform()
+    await driver.sleep(150)
+    const html = await driver.executeScript<string>('return document.getElementById("editor").innerHTML')
+    expect(html).toContain("adf NEW")
+    expect(html).not.toContain("let y = 2")
+    // Whether the span's code formatting survives the replacement is
+    // the page's own doing: real Jira keeps the code mark. The plain
+    // fixture has no editor, so Firefox's native deletion may drop the
+    // emptied span, as it drops an emptied <code>.
+})
+
+test("da` removes the whole span.code", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await driver.executeScript(`
+        const span = document.getElementById("csa")
+        const text = span.firstChild
+        document.getSelection().setBaseAndExtent(text, 4, text, 4)
+        return true
+    `)
+    await driver.actions().sendKeys("d").perform()
+    await driver.sleep(60)
+    await driver.actions().sendKeys("a", "`").perform()
+    await driver.sleep(200)
+    const html = await driver.executeScript<string>('return document.getElementById("editor").innerHTML')
+    expect(html).not.toContain("let y = 2")
+    expect(html).not.toContain('class="code"')
+})
+
+test("i` jumps to Jira's span.code later on the caret's line", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await driver.executeScript(`
+        const span = document.getElementById("csa")
+        const text = span.parentNode.firstChild
+        document.getSelection().setBaseAndExtent(text, 0, text, 0)
+        return true
+    `)
+    await driver.actions().sendKeys("v").perform()
+    await driver.actions().sendKeys("i", "`").perform()
+    expect(await selectedText(driver)).toBe("let y = 2")
 })
 
 test("a literal backtick pair on the line beats a code span further along", async () => {

@@ -903,6 +903,15 @@ const backtickPair = (text: string, caret: number) => quotePair(text, caret, "`"
 export const visual_inside_single_quotes = (e: HTMLElement) => visualTextObject(e, singleQuotePair, false)
 export const visual_around_single_quotes = (e: HTMLElement) => visualTextObject(e, singleQuotePair, true)
 
+/** A code span as rich editors render `text`: a <code> or <tt> element,
+ * or the <span class="code"> that Atlassian's ADF renders its code
+ * mark as - the delimiters have become the element itself. */
+function isCodeSpan(node: Node): node is HTMLElement {
+    return node instanceof HTMLElement &&
+        (node.nodeName === "CODE" || node.nodeName === "TT" ||
+            (node.nodeName === "SPAN" && node.classList.contains("code")))
+}
+
 /** The code span around the caret, if any: Jira and other rich editors
  * turn `text` into a code-marked element, so the delimiters become the
  * element itself. The caret counts as on the span when it is inside it
@@ -914,15 +923,14 @@ function caretCodeSpan(e: HTMLElement): HTMLElement | null {
     if (!block) return null
     let node: Node = selection.focusNode
     while (node && node !== block) {
-        if (node instanceof HTMLElement && node.nodeName === "CODE") return node
+        if (isCodeSpan(node)) return node
         node = node.parentNode
     }
     const parent = selection.focusNode
     if (parent instanceof HTMLElement && (parent === block || block.contains(parent))) {
         const children = parent.childNodes
         for (const candidate of [children[selection.focusOffset - 1], children[selection.focusOffset]])
-            if (candidate instanceof HTMLElement && candidate.nodeName === "CODE")
-                return candidate
+            if (candidate && isCodeSpan(candidate)) return candidate
     }
     return null
 }
@@ -934,8 +942,8 @@ function codeSpanAfterCaret(e: HTMLElement): HTMLElement | null {
     if (!model) return null
     const [, lineEnd] = lineBounds(model.text, model.textOffset)
     const segments = buildBlockText(model.block).segments
-    for (const code of model.block.querySelectorAll("code")) {
-        if (!(code instanceof HTMLElement) || !e.contains(code)) continue
+    for (const code of model.block.querySelectorAll("code, tt, span.code")) {
+        if (!isCodeSpan(code) || !e.contains(code)) continue
         const start = segments.find(segment => !segment.isBr && code.contains(segment.node))
         if (!start) continue
         if (model.textOffset <= start.start && start.start < lineEnd) return code
