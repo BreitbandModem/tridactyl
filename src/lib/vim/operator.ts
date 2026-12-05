@@ -19,8 +19,10 @@ import {
     visual_around_brackets,
     visual_around_word,
     visual_delete,
+    visual_around_paragraph,
     visual_inside_big_word,
     visual_inside_brackets,
+    visual_inside_paragraph,
     visual_inside_word,
     visual_motion,
     visualTextObject,
@@ -69,12 +71,15 @@ export function applyOperatorSelection(
     e: HTMLElement,
     operator: "d" | "c" | "y",
     restore: () => void,
+    linewise = false,
 ): "d" | "c" | YankResult | null {
     if (operator === "y") {
         const text = visual_yank(e)
         restore()
         cancelOperator(e)
-        return text === null ? null : { operator: "y", text, linewise: false }
+        if (text === null) return null
+        const yanked = linewise && !text.endsWith("\n") ? text + "\n" : text
+        return { operator: "y", text: yanked, linewise }
     }
     const changePoint = operator === "c" && e.isContentEditable ? rangeStartPoint(e) : null
     const deletion = visual_delete(e)
@@ -151,6 +156,8 @@ const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
     around_word: visual_around_word,
     inside_big_word: visual_inside_big_word,
     around_big_word: visual_around_big_word,
+    inside_paragraph: visual_inside_paragraph,
+    around_paragraph: visual_around_paragraph,
 }
 
 /** Apply the pending operator to a Vim motion or text object. */
@@ -187,11 +194,21 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
     const originalOffset = selection?.anchorOffset
     const originalPosition = selection ? null : applyToElem(e, input => input.selectionStart)
     // cw keeps trailing whitespace out of the selection, unlike dw.
-    const selected = operator === "c" && motion === "w"
-        ? selectChangeWord(e)
-        : motion ? operatorMotions[motion]?.(e) ??
+    let selected = false
+    if (operator === "c" && motion === "w") selected = selectChangeWord(e)
+    // ci p/ca p leave the paragraph's final line ending in place, so the
+    // replacement text gets a line of its own between the blank lines.
+    else if (operator === "c" && motion === "inside_paragraph")
+        selected = visual_inside_paragraph(e, true)
+    // cap in a rich editor keeps the paragraph's block so insert mode has
+    // somewhere to type, like cc does for a single line.
+    else if (operator === "c" && motion === "around_paragraph")
+        selected = e.isContentEditable
+            ? visual_inside_paragraph(e)
+            : visual_around_paragraph(e, true)
+    else if (motion)
+        selected = operatorMotions[motion]?.(e) ??
             (vimMotions.has(motion) ? visual_motion(e, motion) : false)
-        : false
     if (!selected) {
         cancelOperator(e)
         return null
@@ -201,5 +218,5 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
             selection.setBaseAndExtent(originalNode, originalOffset, originalNode, originalOffset)
         else if (originalPosition !== null)
             applyToElem(e, input => input.setSelectionRange(originalPosition, originalPosition))
-    })
+    }, motion === "inside_paragraph" || motion === "around_paragraph")
 }
