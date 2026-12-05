@@ -22,11 +22,10 @@ what is open at wrap-up (§11).
 | `src/lib/editor_dom.ts` | 583 lines | Layers A/B: block model (`buildBlockText`, `caretPoint`, `blockCaret`), `dispatchSyntheticKey`, page-first `deleteRichSelection` |
 | `src/lib/editor_caret.ts` | 19 lines | `inputCaret` / `inputSelectionEnds` for the editor layer |
 | `src/lib/vim/modes.ts` | 149 lines | Field-mode list, status-ring logic, default mode maps |
-| `src/lib/config.ts` | ~4 lines added | References the default maps from `vim/modes.ts` |
+| `src/lib/config.ts` | +17 lines | Imports the default maps from `vim/modes.ts` and declares the mode-map settings |
 | `src/content/editor.ts` | 129 lines | Command proxy: focus routing, unnamed register, mode transitions as data |
 | `src/parsers/editorcharmode.ts` | 55 lines | The one-key capture mode for f/t/F/T/r |
-| `contrib/vim-edit.rc` | 110 lines | Opt-in binds: input mode, editor modes, colourscheme, site tweaks |
-| `tridactylrc` | 3 lines | Sources `contrib/vim-edit.rc` |
+| `contrib/vim-edit.rc` | 111 lines | Opt-in binds: input mode, editor modes, colourscheme, site tweaks |
 | `e2e_tests/*.local.test.ts` | 39 suites, 193 tests | The behavior net for all of the above |
 
 The original review measured `editor.ts` at ~1,660 lines before the module
@@ -470,9 +469,24 @@ Each step is independently shippable and leaves the local suite green.
    of `state_content.ts`/`content.ts`, and `inputCaret` /
    `inputSelectionEnds` moved from `editor_utils.ts` to
    `editor_caret.ts`, reverting that generic util file. The opt-in binds
-   moved from `tridactylrc` to `contrib/vim-edit.rc`; `tridactylrc`
-   sources it. No behaviour change: unit tests and the editor sweep are
-   green.
+   moved from `tridactylrc` to `contrib/vim-edit.rc`; the old
+   `tridactylrc` shim was later dropped (step 19). No behaviour change:
+   unit tests and the editor sweep are green.
+19. **Unrelated changes split out: landed.** The branch now contains only
+   the Vim layer and its support. `editor_utils.ts` is back to upstream:
+   its `setContentEditableValues` boundary fix was a core selection fix
+   that the block-model Vim commands do not use. The keypress overlay for
+   demo recordings moved to its own `demo/keypress-overlay` branch; its
+   config setting, controller hooks and CSS left this branch. `_` is now
+   bound in input mode next to `^` (`text.vim_motion
+   line_first_nonblank`), was already in the visual and operator maps,
+   and the unrelated browse-mode `nmaps` scroll binding was dropped. The
+   repo's `tridactylrc` shim was dropped; source `contrib/vim-edit.rc`
+   directly. The legacy `backward_rich_edit` regression test left with the
+   `setContentEditableValues` fix; that core fix remains recoverable from
+   the POC checkpoint if it is wanted upstream. Unit suite: 975 tests;
+   the legacy/rich-text and all `vim_*` e2e suites are green alongside the
+   editor sweep.
 
 ## 7. Risks and open questions
 
@@ -561,9 +575,9 @@ and core config/content files only reference the Vim layer.**
   capture is `src/parsers/editorcharmode.ts`.
 - User-facing binds: `contrib/vim-edit.rc` — motions, f/t/r, search,
   indent, operators, o/O, visual-mode entries, the colourscheme and
-  site tweaks. `tridactylrc` only sources it. Compiled defaults carry
-  the visual and operator mode internals, so the rc only decides what
-  *input mode* exposes.
+  site tweaks. Source it directly; the old `tridactylrc` shim was
+  dropped. Compiled defaults carry the visual and operator mode
+  internals, so the rc only decides what *input mode* exposes.
 - `src/lib/editor_dom.ts`'s `caretPoint` is the single place the caret
   enters the block model; `deleteRichSelection` is the single place a
   rich deletion is delegated. New commands should route through both
