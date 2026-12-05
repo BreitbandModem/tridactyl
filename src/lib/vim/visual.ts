@@ -1,10 +1,10 @@
-/** Visual-mode helpers for the editor POC: motions, text objects,
- * line selections and the visual delete/yank/change commands.
+/** Visual-mode helpers for the Vim editor layer: motions, text objects,
+ * line selections and the visual delete/yank/change/put commands.
  * Re-exported by `editor.ts`, which keeps the `text.*` command surface
  * unchanged. */
 
 import { applyToElem } from "@src/lib/editor_utils"
-import { inputCaret, inputSelectionEnds } from "@src/lib/editor_caret"
+import { inputCaret, inputSelectionEnds } from "@src/lib/vim/caret"
 import {
     TextPair,
     bracketPair,
@@ -17,7 +17,7 @@ import {
     vimWordTarget,
     visualLinePosition,
     wordTextBounds,
-} from "@src/lib/editor_text"
+} from "@src/lib/vim/text"
 import {
     blockBoundary,
     blockCaret,
@@ -31,9 +31,16 @@ import {
     editorBlocks,
     editorTextModel,
     globalPointToDom,
+    lastEditorBlock,
+    lineUnit,
     setBlockCaret,
+    unitContentEnd,
     BlockPoint,
-} from "@src/lib/editor_dom"
+} from "@src/lib/vim/dom"
+import {
+    putOverUnits,
+    selectUnitContent,
+} from "@src/lib/vim/put"
 
 /** Extend the active visual selection to a Vim motion target. */
 export function visual_motion(e: HTMLElement, motion?: string): boolean {
@@ -630,6 +637,101 @@ export function visual_line_yank(e: HTMLElement): string | null {
         const start = starts[lineSelectionBounds(state, starts.length).first]
         if (start !== undefined) input.setSelectionRange(start, start)
         return text
+    })
+}
+
+/** Visual p over a characterwise selection: a charwise register
+ * replaces the selected characters; a linewise register replaces the
+ * line units the selection touches. */
+export function visual_put(
+    e: HTMLElement,
+    text?: string,
+    linewise?: boolean,
+): boolean | Promise<boolean> {
+    if (!e || text === undefined) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !selection.focusNode || selection.isCollapsed ||
+            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
+        if (!linewise)
+            return e.ownerDocument.execCommand("insertText", false, text)
+        const blocks = editorBlocks(e)
+        const containing = (node: Node) =>
+            blocks.findIndex(block => block === node || block.contains(node))
+        const first = containing(selection.anchorNode)
+        const last = containing(selection.focusNode)
+        if (first < 0 || last < 0) return false
+        return putOverUnits(e, text,
+            lineUnit(blocks[Math.min(first, last)]),
+            lineUnit(blocks[Math.max(first, last)]))
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return false
+        if (!linewise) return input.ownerDocument.execCommand("insertText", false, text)
+        // A linewise register replaces the lines the selection touches.
+        const value = input.value
+        const start = value.lastIndexOf("\n", input.selectionStart - 1) + 1
+        const last = Math.max(input.selectionStart, input.selectionEnd - 1)
+        const newline = value.indexOf("\n", last)
+        input.setSelectionRange(start, newline < 0 ? value.length : newline)
+        return input.ownerDocument.execCommand("insertText", false, text.replace(/\n$/, ""))
+    })
+}
+
+/** Visual p over selected whole lines: a linewise register replaces the
+ * selected units with its lines; a charwise register makes the first
+ * unit its text and removes the remaining ones. */
+export function visual_line_put(
+    e: HTMLElement,
+    text?: string,
+    linewise?: boolean,
+): boolean | Promise<boolean> {
+    if (!e || text === undefined) return false
+    const state = lineSelections.get(e)
+    if (!state) return false
+    if (e.isContentEditable) {
+        const blocks = editorBlocks(e)
+        if (Math.min(state.anchor, state.focus) >= blocks.length) return false
+        const bounds = lineSelectionBounds(state, blocks.length)
+        const firstUnit = lineUnit(blocks[bounds.first])
+        const lastUnit = lineUnit(blocks[bounds.last])
+        if (linewise) return putOverUnits(e, text, firstUnit, lastUnit)
+        if (firstUnit === lastUnit) {
+            selectUnitContent(e, firstUnit)
+            return e.ownerDocument.execCommand("insertText", false, text)
+        }
+        return (async () => {
+            // The units after the first go first, then the first unit's
+            // content becomes the register text.
+            const range = e.ownerDocument.createRange()
+            const [startNode, startOffset] =
+                blockBoundary(lastEditorBlock(firstUnit), true)
+            const [endNode, endOffset] = unitContentEnd(lastUnit)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+            const selection = e.ownerDocument.getSelection()
+            selection.removeAllRanges()
+            selection.addRange(range)
+            if (!await deleteRichSelection(e,
+                () => e.ownerDocument.execCommand("delete"))) return false
+            // A page that re-rendered the first unit away with the rest
+            // still gets the register text at the caret the deletion
+            // left behind.
+            if (firstUnit.isConnected) selectUnitContent(e, firstUnit)
+            return e.ownerDocument.execCommand("insertText", false, text)
+        })()
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        const starts = lineStarts(input.value)
+        if (Math.min(state.anchor, state.focus) >= starts.length) return false
+        const bounds = lineSelectionBounds(state, starts.length)
+        const start = starts[bounds.first]
+        const end = starts[bounds.last + 1] ?? input.value.length
+        input.setSelectionRange(start, end)
+        return input.ownerDocument.execCommand("insertText", false,
+            linewise ? text.replace(/\n$/, "") + "\n" : text + "\n")
     })
 }
 

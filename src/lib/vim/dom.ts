@@ -15,7 +15,7 @@ import {
     lineBounds,
     vimWordTarget,
     wordEndTarget,
-} from "@src/lib/editor_text"
+} from "@src/lib/vim/text"
 
 export const blockSelector = "p,h1,h2,h3,h4,h5,h6,div,li,pre,blockquote"
 

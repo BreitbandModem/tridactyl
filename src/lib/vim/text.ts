@@ -2,7 +2,7 @@
  * Pure text functions for editor commands: everything here operates on
  * plain strings and offsets with no DOM access, shared by the textarea and
  * rich-text command paths. Vim word classes treat whitespace and the
- * zero-width placeholder as separators (see editor_dom for why).
+ * zero-width placeholder as separators (see dom for why).
  */
 
 export type TextPair = [number, number]

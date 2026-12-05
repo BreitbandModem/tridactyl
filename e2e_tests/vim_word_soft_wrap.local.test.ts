@@ -17,7 +17,7 @@ test("b crosses a soft-wrapped line boundary, even after h", async () => {
         await driver.executeScript(`
             return (async () => {
                 await tri.config.set("imaps", "<F8>", "mode input")
-                await tri.config.set("inputmaps", "h", "text.backward_char")
+                await tri.config.set("inputmaps", "h", "text.vim_backward_char")
                 await tri.config.set("inputmaps", "b", "text.vim_backward_word")
             })()
         `)

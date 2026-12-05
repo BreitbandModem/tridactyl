@@ -26,8 +26,8 @@ async function openEditor(driver: Driver, path: string) {
     await driver.executeScript(`
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "j", "text.next_line")
-            await tri.config.set("inputmaps", "k", "text.previous_line")
+            await tri.config.set("inputmaps", "j", "text.vim_next_line")
+            await tri.config.set("inputmaps", "k", "text.vim_previous_line")
         })()
     `)
     await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/${path}`)

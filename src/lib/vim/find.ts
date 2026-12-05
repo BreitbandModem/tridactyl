@@ -2,13 +2,13 @@
  * and the dfx/ctx operator forms via the editorchar capture mode. */
 
 import { applyToElem } from "@src/lib/editor_utils"
-import { inputCaret } from "@src/lib/editor_caret"
-import { vimFindTarget } from "@src/lib/editor_text"
+import { inputCaret } from "@src/lib/vim/caret"
+import { vimFindTarget } from "@src/lib/vim/text"
 import {
     blockCaret,
     blockPointToDom,
     setBlockCaret,
-} from "@src/lib/editor_dom"
+} from "@src/lib/vim/dom"
 import {
     applyOperatorSelection,
     cancelOperator,

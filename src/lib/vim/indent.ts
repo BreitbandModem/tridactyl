@@ -5,7 +5,7 @@ import {
     blockBoundary,
     dispatchSyntheticKey,
     editorBlocks,
-} from "@src/lib/editor_dom"
+} from "@src/lib/vim/dom"
 import {
     lineSelectionBounds,
     lineSelections,

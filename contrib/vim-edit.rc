@@ -16,10 +16,10 @@ bind --mode=input I composite text.vim_motion line_first_nonblank ; mode insert
 bind --mode=input A composite text.vim_motion line_end ; mode insert
 
 # Vim-style caret motions in input mode.
-bind --mode=input h text.backward_char
-bind --mode=input j text.next_line
-bind --mode=input k text.previous_line
-bind --mode=input l text.forward_char
+bind --mode=input h text.vim_backward_char
+bind --mode=input j text.vim_next_line
+bind --mode=input k text.vim_previous_line
+bind --mode=input l text.vim_forward_char
 bind --mode=input w text.vim_forward_word
 bind --mode=input b text.vim_backward_word
 bind --mode=input e text.vim_motion word_end

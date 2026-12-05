@@ -16,50 +16,13 @@
  *
  * Contrary to the main tridactyl help page, this one doesn't tell you whether a specific function is bound to something. For now, you'll have to make do with with `:bind` and `:viewconfig`.
  *
+ * The opt-in Vim editor commands live under `src/lib/vim/` and are
+ * re-exported at the top of this file so that they keep their `text.*`
+ * names.
+ *
  * @packageDocumentation
  */
 /** ignore this line */
-
-import {
-    applyToElem,
-    wrap_input,
-    needs_text,
-    getWordBoundaries,
-    wordAfterPos,
-    rot13_helper,
-    jumble_helper
-} from "@src/lib/editor_utils"
-import { inputCaret } from "@src/lib/editor_caret"
-import {
-    changeWordTarget,
-    lineBounds,
-    lineStarts,
-    motionTarget,
-    parenPair,
-    quotePair,
-    vimMotions,
-    vimWordTarget,
-} from "@src/lib/editor_text"
-import {
-    blockBoundary,
-    blockCaret,
-    blockIsEmpty,
-    blockMotionTarget,
-    blockPointToDom,
-    blockWordStartTarget,
-    caretBlock,
-    deleteRichSelection,
-    dispatchSyntheticKey,
-    editorBlocks,
-    firstEditorBlock,
-    isPlaceholderText,
-    lastEditorBlock,
-    lineUnit,
-    previousLineBlock,
-    setBlockCaret,
-    unitContentEnd,
-    unitIsEmpty,
-} from "@src/lib/editor_dom"
 
 export {
     editor_search,
@@ -69,31 +32,6 @@ export {
     editor_search_word_forward,
     editor_search_word_backward,
 } from "@src/lib/vim/search"
-
-import {
-    keepChangeCaret,
-    lineSelectionBounds,
-    lineSelections,
-    visualBackticks,
-    visual_inside_big_word,
-    visual_inside_brackets,
-    visual_inside_word,
-    visual_around_big_word,
-    visual_around_brackets,
-    visual_around_word,
-    visual_motion,
-    visualTextObject,
-    singleQuotePair,
-    visualWord,
-} from "@src/lib/vim/visual"
-
-import {
-    applyOperatorSelection,
-    cancelOperator,
-    pendingOperator,
-    startOperator,
-    YankResult,
-} from "@src/lib/vim/operator"
 
 export {
     vim_find,
@@ -150,7 +88,57 @@ export {
     visual_change,
     visual_line_change,
     visual_line_yank,
+    visual_put,
+    visual_line_put,
 } from "@src/lib/vim/visual"
+
+export {
+    operator_start,
+    operator_cancel,
+    operator_apply,
+} from "@src/lib/vim/operator"
+
+export {
+    vim_motion,
+    vim_forward_char,
+    vim_backward_char,
+    vim_next_line,
+    vim_previous_line,
+    vim_forward_word,
+    vim_backward_word,
+} from "@src/lib/vim/motion"
+
+export {
+    delete_under_caret,
+    delete_to_line_end,
+    delete_line,
+    change_line,
+} from "@src/lib/vim/edit"
+
+export {
+    open_below,
+    open_above,
+    put_after,
+    put_before,
+} from "@src/lib/vim/put"
+
+export {
+    yank_to_line_end,
+} from "@src/lib/vim/yank"
+
+export {
+    undo,
+    redo,
+} from "@src/lib/vim/history"
+
+import {
+    wrap_input,
+    needs_text,
+    getWordBoundaries,
+    wordAfterPos,
+    rot13_helper,
+    jumble_helper
+} from "@src/lib/editor_utils"
 
 /**
  * Behaves like readline's [delete_char](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC14), i.e. deletes the character to the right of the caret.
@@ -419,7 +407,7 @@ export const kill_whole_line = wrap_input(
 /**
  * Behaves like readline's [kill_word](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC15). Deletes every character from the caret to the end of a word, with words being defined by the wordpattern setting.
  **/
-const kill_word_plain = wrap_input(
+export const kill_word = wrap_input(
     needs_text((text, selectionStart) => {
         const boundaries = getWordBoundaries(text, selectionStart, false)
         if (selectionStart < boundaries[1]) {
@@ -437,38 +425,10 @@ const kill_word_plain = wrap_input(
     }),
 )
 
-export const kill_word = (e: HTMLElement) => {
-    if (!e.isContentEditable) return kill_word_plain(e)
-
-    const selection = e.ownerDocument.getSelection()
-    const originalRange = selection.rangeCount
-        ? selection.getRangeAt(0).cloneRange()
-        : null
-    let shouldDelete = false
-    const selected = wrap_input(
-        needs_text((text, start) => {
-            const end = getWordBoundaries(text, start, false)[1]
-            shouldDelete = end > start
-            return [null, start, shouldDelete ? end : start]
-        }),
-    )(e)
-    if (selected && shouldDelete && originalRange) {
-        const end = selection.getRangeAt(0)
-        selection.setBaseAndExtent(
-            originalRange.startContainer,
-            originalRange.startOffset,
-            end.endContainer,
-            end.endOffset,
-        )
-        e.ownerDocument.execCommand("insertText", false, "")
-    }
-    return selected
-}
-
 /**
  * Behaves like readline's [backward_kill_word](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC15). Deletes every character from the caret to the beginning of a word with word being defined by the wordpattern setting.
  **/
-const backward_kill_word_plain = wrap_input(
+export const backward_kill_word = wrap_input(
     needs_text((text, selectionStart) => {
         const boundaries = getWordBoundaries(text, selectionStart, true)
         if (selectionStart > boundaries[0]) {
@@ -485,27 +445,6 @@ const backward_kill_word_plain = wrap_input(
         }
     }),
 )
-
-export const backward_kill_word = (e: HTMLElement) => {
-    if (!e.isContentEditable) return backward_kill_word_plain(e)
-
-    let shouldDelete = false
-    const selected = wrap_input(
-        needs_text((text, end) => {
-            const lineStart = text.lastIndexOf("\n", end - 1) + 1
-            const nextNewline = text.indexOf("\n", end)
-            const lineEnd = nextNewline < 0 ? text.length : nextNewline
-            if (!text.slice(lineStart, lineEnd).trim())
-                return [null, null, null]
-            const start = getWordBoundaries(text, end, true)[0]
-            shouldDelete = start < end
-            return [null, shouldDelete ? start : end, end]
-        }),
-    )(e)
-    if (selected && shouldDelete)
-        e.ownerDocument.execCommand("insertText", false, "")
-    return selected
-}
 
 /** Deletes back to the previous sequence of letters, or deletes the selection. */
 export const unix_word_rubout = wrap_input(
@@ -557,7 +496,7 @@ export const end_of_line = wrap_input(
 /**
  * Behaves like readline's [forward_char](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC12). Moves the caret one character to the right.
  **/
-const forward_char_plain = wrap_input((text, selectionStart) => [
+export const forward_char = wrap_input((text, selectionStart) => [
     null,
     selectionStart + 1,
     null,
@@ -566,41 +505,18 @@ const forward_char_plain = wrap_input((text, selectionStart) => [
 /**
  * Behaves like readline's [backward_char](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC12). Moves the caret one character to the left.
  **/
-const backward_char_plain = wrap_input(
+export const backward_char = wrap_input(
     (text, selectionStart) => [null, selectionStart - 1, null],
 )
 
-function move_caret(
-    e: HTMLElement,
-    direction: "forward" | "backward",
-    granularity: "character" | "line",
-    plain: (e: HTMLElement) => boolean,
-): boolean {
-    if (!e?.isContentEditable) return plain(e)
-    const selection = e.ownerDocument.getSelection()
-    if (!selection?.anchorNode || !e.contains(selection.anchorNode)) return false
-    const node = selection.anchorNode
-    const offset = selection.anchorOffset
-    selection.modify("move", direction, granularity)
-    if (!selection.anchorNode || !e.contains(selection.anchorNode))
-        selection.setBaseAndExtent(node, offset, node, offset)
-    return true
-}
-
-export const forward_char = (e: HTMLElement) =>
-    move_caret(e, "forward", "character", forward_char_plain)
-
-export const backward_char = (e: HTMLElement) =>
-    move_caret(e, "backward", "character", backward_char_plain)
-
-const previous_line_plain = wrap_input(
+export const previous_line = wrap_input(
     (text,selectionStart) => {
         const leftNewLinePos = text.slice(0, selectionStart).lastIndexOf("\n")
         let width = 0
         if (leftNewLinePos!==-1) {
             width = selectionStart - leftNewLinePos
         } else {
-            return[null, selectionStart, null]
+            return[text, 0, null]
         }
         const previousLeftNewLinePos = text.slice(0, leftNewLinePos).lastIndexOf("\n", selectionStart)
         let position
@@ -609,11 +525,11 @@ const previous_line_plain = wrap_input(
         } else {
             position=leftNewLinePos
         }
-        return [null, position, null]
+        return [text, position, null]
     }
 )
 
-const next_line_plain = wrap_input(
+export const next_line = wrap_input(
     (text, selectionStart) => {
         const leftNewLinePos = text.slice(0, selectionStart).lastIndexOf("\n")
         let width
@@ -625,7 +541,7 @@ const next_line_plain = wrap_input(
         const rightNewLinePos=text.indexOf("\n",selectionStart)
         let position
         if (rightNewLinePos==-1) {
-            position=selectionStart
+            position=text.length
         } else {
             const nextRightNewLinePos = text.indexOf("\n", rightNewLinePos + 1)
             if (nextRightNewLinePos == -1 || rightNewLinePos + width < nextRightNewLinePos) {
@@ -634,199 +550,9 @@ const next_line_plain = wrap_input(
                 position=nextRightNewLinePos
             }
         }
-        return [null, position, null]
+        return [text, position, null]
     }
 )
-
-export const previous_line = (e: HTMLElement) =>
-    move_caret(e, "backward", "line", previous_line_plain)
-
-export const next_line = (e: HTMLElement) =>
-    move_caret(e, "forward", "line", next_line_plain)
-
-export function vim_motion(e: HTMLElement, motion?: string): boolean {
-    if (!e || !motion || !vimMotions.has(motion)) return false
-    if (e.isContentEditable) {
-        const model = blockCaret(e)
-        if (!model) return false
-        const point = blockMotionTarget(e, model, motion)
-        if (point === null ||
-            (point.block === model.block && point.offset === model.textOffset))
-            return false
-        return setBlockCaret(e, point)
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null || input.selectionEnd === null) return false
-        const caret = inputCaret(input)
-        const target = motionTarget(input.value, caret, motion)
-        if (target === null || target === caret) return false
-        input.setSelectionRange(target, target)
-        return true
-    })
-}
-
-export function delete_under_caret(e: HTMLElement): boolean {
-    if (!e) return false
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const model = blockCaret(e)
-        if (!model) return false
-        const [, lineEnd] = lineBounds(model.text, model.textOffset)
-        if (model.textOffset >= lineEnd) return false
-        selection.collapse(selection.focusNode, selection.focusOffset)
-        selection.modify("extend", "forward", "character")
-        if (selection.isCollapsed) return false
-        if (isPlaceholderText(selection.focusNode as Text) &&
-            selection.toString() === selection.focusNode.textContent) {
-            selection.collapse(selection.anchorNode, selection.anchorOffset)
-            return false
-        }
-        const point = { block: model.block, offset: model.textOffset }
-        const deletion = e.ownerDocument.execCommand("insertText", false, "")
-        keepChangeCaret(e, point, deletion)
-        return deletion
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null || input.selectionEnd === null) return false
-        const caret = inputCaret(input)
-        const [, lineEnd] = lineBounds(input.value, caret)
-        if (caret >= lineEnd) return false
-        input.setSelectionRange(caret, caret + 1)
-        return input.ownerDocument.execCommand("insertText", false, "")
-    })
-}
-
-export function delete_to_line_end(e: HTMLElement): boolean | Promise<boolean> {
-    if (!e) return false
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const model = blockCaret(e)
-        if (!model) return false
-        const [, lineEnd] = lineBounds(model.text, model.textOffset)
-        if (model.textOffset >= lineEnd) return false
-        const [node, offset] = blockPointToDom(model.block, lineEnd)
-        if (!node || !e.contains(node)) return false
-        selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
-        const point = { block: model.block, offset: model.textOffset }
-        const deletion = deleteRichSelection(e,
-            () => e.ownerDocument.execCommand("insertText", false, ""))
-        keepChangeCaret(e, point, deletion)
-        return deletion
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null || input.selectionEnd === null) return false
-        const caret = inputCaret(input)
-        const [, lineEnd] = lineBounds(input.value, caret)
-        if (caret >= lineEnd) return false
-        input.setSelectionRange(caret, lineEnd)
-        return input.ownerDocument.execCommand("insertText", false, "")
-    })
-}
-
-export function delete_line(e: HTMLElement): boolean | Promise<boolean> {
-    if (!e) return false
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const block = caretBlock(e)
-        if (!block) return false
-        const unit = lineUnit(block)
-        const previous = unit.previousElementSibling as HTMLElement | null
-        const next = unit.nextElementSibling as HTMLElement | null
-        const range = e.ownerDocument.createRange()
-        if (previous) {
-            // Text-level start: element-level endpoints make Firefox strip
-            // neighboring whitespace. Element-level end only when the unit
-            // ends with hard breaks or editor placeholders, so they are
-            // removed with the unit instead of leaking into the previous one.
-            const [startNode, startOffset] = blockBoundary(lastEditorBlock(previous), true)
-            const [endNode, endOffset] = unitContentEnd(unit)
-            range.setStart(startNode, startOffset)
-            range.setEnd(endNode, endOffset)
-        } else if (next) {
-            const [startNode, startOffset] = blockBoundary(block, false)
-            const [endNode, endOffset] = blockBoundary(firstEditorBlock(next), false)
-            range.setStart(startNode, startOffset)
-            range.setEnd(endNode, endOffset)
-        } else {
-            range.selectNodeContents(unit)
-        }
-        selection.removeAllRanges()
-        selection.addRange(range)
-        return deleteRichSelection(e, () => {
-            if (!e.ownerDocument.execCommand("delete")) return false
-            // A page that takes the Backspace places its own caret; place
-            // one only after the native fallback.
-            const remaining = editorBlocks(e)
-            const following = next && next.isConnected
-                ? remaining.find(candidate => candidate === next || next.contains(candidate)) || next
-                : null
-            const preceding = previous && previous.isConnected
-                ? remaining.find(candidate => candidate === previous || previous.contains(candidate)) || previous
-                : null
-            if (following) {
-                const [node, offset] = blockBoundary(following, false)
-                selection.setBaseAndExtent(node, offset, node, offset)
-            } else if (preceding) {
-                const [node, offset] = blockBoundary(preceding, false)
-                selection.setBaseAndExtent(node, offset, node, offset)
-            } else {
-                selection.setBaseAndExtent(e, 0, e, 0)
-            }
-            return true
-        })
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLTextAreaElement) || input.selectionStart === null) return false
-        const caret = inputCaret(input)
-        let start = input.value.lastIndexOf("\n", caret - 1) + 1
-        const newline = input.value.indexOf("\n", caret)
-        const end = newline < 0 ? input.value.length : newline + 1
-        if (newline < 0 && start > 0) start -= 1
-        input.setSelectionRange(start, end)
-        return input.ownerDocument.execCommand("insertText", false, "")
-    })
-}
-
-/** cc: empty the caret's line for replacement, keeping its block in place
- * so the replacement text stays in it. */
-export function change_line(e: HTMLElement): boolean {
-    if (!e) return false
-    if (!e.isContentEditable) {
-        return applyToElem(e, input => {
-            if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-            if (input.selectionStart === null) return false
-            const caret = inputCaret(input)
-            const start = input.value.lastIndexOf("\n", caret - 1) + 1
-            const newline = input.value.indexOf("\n", caret)
-            const end = newline < 0 ? input.value.length : newline
-            if (start === end) {
-                input.setSelectionRange(start, start)
-                return true
-            }
-            input.setSelectionRange(start, end)
-            return input.ownerDocument.execCommand("insertText", false, "")
-        })
-    }
-    const selection = e.ownerDocument.getSelection()
-    const block = caretBlock(e)
-    if (!block || !selection?.focusNode || !e.contains(selection.focusNode)) return false
-    if (blockIsEmpty(block)) {
-        // Nothing to empty: place the caret and let insert mode take over.
-        const [node, offset] = blockBoundary(block, false)
-        selection.setBaseAndExtent(node, offset, node, offset)
-        return true
-    }
-    // The edit visual line change makes: selecting the whole block and
-    // inserting nothing empties it through the page's own editor.
-    selection.selectAllChildren(block)
-    return e.ownerDocument.execCommand("insertText", false, "")
-}
 
 /**
  * Behaves like readline's [forward_word](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC12). Moves the caret one word to the right, with words being defined by the wordpattern setting.
@@ -849,560 +575,6 @@ export const backward_word = wrap_input(
         return [null, boundaries[0], null]
     },
 )
-
-// Vim's lowercase word: letters/digits/underscore or a punctuation run.
-function moveWordStart(e: HTMLElement, direction: "forward" | "backward"): boolean {
-    if (!e) return false
-    if (e.isContentEditable) {
-        const model = blockCaret(e)
-        if (!model) return false
-        const point = blockWordStartTarget(e, model, direction)
-        return point ? setBlockCaret(e, point) : false
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null || input.selectionEnd === null) return false
-        const caret = inputCaret(input)
-        const target = vimWordTarget(input.value, caret, direction)
-        if (target === caret) return false
-        input.setSelectionRange(target, target)
-        return true
-    })
-}
-
-/** Move to the start of the next word, as in Vim's `w`. */
-export const vim_forward_word = (e: HTMLElement) =>
-    moveWordStart(e, "forward")
-
-/** Move to the start of this or the preceding word, as in Vim's `b`. */
-export const vim_backward_word = (e: HTMLElement) =>
-    moveWordStart(e, "backward")
-
-/** Replace whole line units with linewise register text: delete the
- * units page-first, then paste the register lines where they stood -
- * below the preceding unit, or above the following one. With neither
- * to anchor on - the only line, the whole editor selected, or a page
- * that re-rendered the surroundings - the first unit itself becomes
- * the register's first line and the rest each open a line below it,
- * so the register is never dropped after the deletion. */
-async function putOverUnits(
-    e: HTMLElement,
-    text: string,
-    firstUnit: HTMLElement,
-    lastUnit: HTMLElement,
-): Promise<boolean> {
-    const previous = firstUnit.previousElementSibling as HTMLElement | null
-    const next = lastUnit.nextElementSibling as HTMLElement | null
-    if (previous || next) {
-        const range = e.ownerDocument.createRange()
-        if (previous) {
-            // Text-level endpoints: element-level ones make Firefox strip
-            // neighboring whitespace. Element end only after trailing hard
-            // breaks and editor placeholders, so they go with the unit.
-            const [startNode, startOffset] = blockBoundary(lastEditorBlock(previous), true)
-            const [endNode, endOffset] = unitContentEnd(lastUnit)
-            range.setStart(startNode, startOffset)
-            range.setEnd(endNode, endOffset)
-        } else {
-            const [startNode, startOffset] = blockBoundary(firstEditorBlock(firstUnit), false)
-            const [endNode, endOffset] = blockBoundary(firstEditorBlock(next), false)
-            range.setStart(startNode, startOffset)
-            range.setEnd(endNode, endOffset)
-        }
-        const selection = e.ownerDocument.getSelection()
-        selection.removeAllRanges()
-        selection.addRange(range)
-        const deleted = await deleteRichSelection(e,
-            () => e.ownerDocument.execCommand("delete"))
-        if (!deleted) return false
-        // The page may have re-rendered the surroundings: only trust units
-        // that survived.
-        if (previous?.isConnected) return putRichLinewise(e, text, false)
-        if (next?.isConnected) return putRichLinewise(e, text, true)
-    } else if (firstUnit !== lastUnit) {
-        // No sibling either side: deleting straight across the units
-        // would take the last block with them. Clear the units after
-        // the first instead, so the first survives to be pasted into.
-        const range = e.ownerDocument.createRange()
-        const [startNode, startOffset] = blockBoundary(lastEditorBlock(firstUnit), true)
-        const [endNode, endOffset] = unitContentEnd(lastUnit)
-        range.setStart(startNode, startOffset)
-        range.setEnd(endNode, endOffset)
-        const selection = e.ownerDocument.getSelection()
-        selection.removeAllRanges()
-        selection.addRange(range)
-        if (!await deleteRichSelection(e,
-            () => e.ownerDocument.execCommand("delete"))) return false
-    }
-    // The register's lines go into the first unit: its content becomes
-    // the first line, each further one a newly opened line below it. A
-    // page that re-rendered even the first unit away still gets the
-    // text at the caret the deletion left behind.
-    const lines = text.replace(/\n$/, "").split("\n")
-    if (firstUnit.isConnected) selectUnitContent(e, firstUnit)
-    for (let i = 0; i < lines.length; i++) {
-        if (i === 0) {
-            if (lines[i]) {
-                if (!e.ownerDocument.execCommand("insertText", false, lines[i]))
-                    return false
-            } else if (!e.ownerDocument.execCommand("delete")) return false
-        } else {
-            if (!await openLine(e, false)) return false
-            if (lines[i] &&
-                !e.ownerDocument.execCommand("insertText", false, lines[i]))
-                return false
-        }
-    }
-    return true
-}
-
-/** Select a unit's whole content, from its first block's start to its
- * last block's content end. */
-function selectUnitContent(e: HTMLElement, unit: HTMLElement) {
-    const selection = e.ownerDocument.getSelection()
-    const [startNode, startOffset] = blockBoundary(firstEditorBlock(unit), false)
-    const [endNode, endOffset] = unitContentEnd(unit)
-    selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
-}
-
-/** Visual p over a characterwise selection: a charwise register
- * replaces the selected characters; a linewise register replaces the
- * line units the selection touches. */
-export function visual_put(
-    e: HTMLElement,
-    text?: string,
-    linewise?: boolean,
-): boolean | Promise<boolean> {
-    if (!e || text === undefined) return false
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.anchorNode || !selection.focusNode || selection.isCollapsed ||
-            !e.contains(selection.anchorNode) || !e.contains(selection.focusNode)) return false
-        if (!linewise)
-            return e.ownerDocument.execCommand("insertText", false, text)
-        const blocks = editorBlocks(e)
-        const containing = (node: Node) =>
-            blocks.findIndex(block => block === node || block.contains(node))
-        const first = containing(selection.anchorNode)
-        const last = containing(selection.focusNode)
-        if (first < 0 || last < 0) return false
-        return putOverUnits(e, text,
-            lineUnit(blocks[Math.min(first, last)]),
-            lineUnit(blocks[Math.max(first, last)]))
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return false
-        if (!linewise) return input.ownerDocument.execCommand("insertText", false, text)
-        // A linewise register replaces the lines the selection touches.
-        const value = input.value
-        const start = value.lastIndexOf("\n", input.selectionStart - 1) + 1
-        const last = Math.max(input.selectionStart, input.selectionEnd - 1)
-        const newline = value.indexOf("\n", last)
-        input.setSelectionRange(start, newline < 0 ? value.length : newline)
-        return input.ownerDocument.execCommand("insertText", false, text.replace(/\n$/, ""))
-    })
-}
-
-/** Visual p over selected whole lines: a linewise register replaces the
- * selected units with its lines; a charwise register makes the first
- * unit its text and removes the remaining ones. */
-export function visual_line_put(
-    e: HTMLElement,
-    text?: string,
-    linewise?: boolean,
-): boolean | Promise<boolean> {
-    if (!e || text === undefined) return false
-    const state = lineSelections.get(e)
-    if (!state) return false
-    if (e.isContentEditable) {
-        const blocks = editorBlocks(e)
-        if (Math.min(state.anchor, state.focus) >= blocks.length) return false
-        const bounds = lineSelectionBounds(state, blocks.length)
-        const firstUnit = lineUnit(blocks[bounds.first])
-        const lastUnit = lineUnit(blocks[bounds.last])
-        if (linewise) return putOverUnits(e, text, firstUnit, lastUnit)
-        if (firstUnit === lastUnit) {
-            selectUnitContent(e, firstUnit)
-            return e.ownerDocument.execCommand("insertText", false, text)
-        }
-        return (async () => {
-            // The units after the first go first, then the first unit's
-            // content becomes the register text.
-            const range = e.ownerDocument.createRange()
-            const [startNode, startOffset] =
-                blockBoundary(lastEditorBlock(firstUnit), true)
-            const [endNode, endOffset] = unitContentEnd(lastUnit)
-            range.setStart(startNode, startOffset)
-            range.setEnd(endNode, endOffset)
-            const selection = e.ownerDocument.getSelection()
-            selection.removeAllRanges()
-            selection.addRange(range)
-            if (!await deleteRichSelection(e,
-                () => e.ownerDocument.execCommand("delete"))) return false
-            // A page that re-rendered the first unit away with the rest
-            // still gets the register text at the caret the deletion
-            // left behind.
-            if (firstUnit.isConnected) selectUnitContent(e, firstUnit)
-            return e.ownerDocument.execCommand("insertText", false, text)
-        })()
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        const starts = lineStarts(input.value)
-        if (Math.min(state.anchor, state.focus) >= starts.length) return false
-        const bounds = lineSelectionBounds(state, starts.length)
-        const start = starts[bounds.first]
-        const end = starts[bounds.last + 1] ?? input.value.length
-        input.setSelectionRange(start, end)
-        return input.ownerDocument.execCommand("insertText", false,
-            linewise ? text.replace(/\n$/, "") + "\n" : text + "\n")
-    })
-}
-
-/** Copy the logical line containing the caret, including its newline. */
-function yankWholeLine(e: HTMLElement): string | null {
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
-        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
-        const block = caretBlock(e)
-        if (!block) return null
-        selection.selectAllChildren(block)
-        const text = selection.toString().replace(/\n$/, "") + "\n"
-        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-        return text
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
-        if (input.selectionStart === null) return null
-        const start = input.value.lastIndexOf("\n", input.selectionStart - 1) + 1
-        const newline = input.value.indexOf("\n", start)
-        return input.value.slice(start, newline < 0 ? input.value.length : newline) + "\n"
-    })
-}
-
-/** Copy from the caret to the logical line end, without its newline. */
-export function yank_to_line_end(e: HTMLElement): string | null {
-    if (!e) return null
-    if (e.isContentEditable) {
-        const model = blockCaret(e)
-        if (!model) return null
-        const [, lineEnd] = lineBounds(model.text, model.textOffset)
-        return model.text.slice(model.textOffset, lineEnd) || null
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
-        if (input.selectionStart === null) return null
-        const newline = input.value.indexOf("\n", input.selectionStart)
-        return input.value.slice(input.selectionStart, newline < 0 ? input.value.length : newline) || null
-    })
-}
-
-/** Begin an opt-in editor operator, completed by a motion or text object. */
-export function operator_start(e: HTMLElement, operator?: string): boolean {
-    if (!e || (operator !== "d" && operator !== "c" && operator !== "y")) return false
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.anchorNode || !e.contains(selection.anchorNode) || !selection.isCollapsed)
-            return false
-    } else if (!applyToElem(e, input =>
-        (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) &&
-        input.selectionStart !== null && input.selectionStart === input.selectionEnd)) {
-        return false
-    }
-    startOperator(e, operator)
-    return true
-}
-
-/** Cancel a pending operator without editing the field. */
-export function operator_cancel(e: HTMLElement): boolean {
-    if (e) cancelOperator(e)
-    return true
-}
-
-function selectChangeWord(e: HTMLElement): boolean {
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const model = blockCaret(e)
-        if (!model) return false
-        const end = changeWordTarget(model.text, model.textOffset)
-        if (end === model.textOffset) return false
-        const [node, offset] = blockPointToDom(model.block, end)
-        if (!node || !e.contains(node)) return false
-        selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
-        return true
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null) return false
-        const start = input.selectionStart
-        const end = changeWordTarget(input.value, start)
-        if (end === start) return false
-        input.setSelectionRange(start, end)
-        return true
-    })
-}
-
-/** Motion and text-object selectors for the operator dispatcher. */
-const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
-    w: e => visualWord(e, "forward"),
-    b: e => visualWord(e, "backward"),
-    inside_parens: e => visualTextObject(e, parenPair, false),
-    around_parens: e => visualTextObject(e, parenPair, true),
-    inside_quotes: e => visualTextObject(e, quotePair, false),
-    around_quotes: e => visualTextObject(e, quotePair, true),
-    inside_single_quotes: e => visualTextObject(e, singleQuotePair, false),
-    around_single_quotes: e => visualTextObject(e, singleQuotePair, true),
-    inside_backticks: e => visualBackticks(e, false),
-    around_backticks: e => visualBackticks(e, true),
-    inside_brackets: visual_inside_brackets,
-    around_brackets: visual_around_brackets,
-    inside_word: visual_inside_word,
-    around_word: visual_around_word,
-    inside_big_word: visual_inside_big_word,
-    around_big_word: visual_around_big_word,
-}
-
-/** Apply the pending operator to a Vim motion or text object. */
-export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | YankResult | null {
-    const operator = e && pendingOperator(e)
-    if (!operator) return null
-    if (motion === "line") {
-        if (operator === "y") {
-            const text = yankWholeLine(e)
-            if (text === null) {
-                // The yank failed: consume the pending operator, as Vim
-                // cancels an operator whose motion fails.
-                cancelOperator(e)
-                return null
-            }
-            cancelOperator(e)
-            return { operator: "y", text, linewise: true }
-        }
-        if (operator === "d") {
-            cancelOperator(e)
-            return delete_line(e) ? "d" : null
-        }
-        if (operator === "c") {
-            cancelOperator(e)
-            // cc empties the line for replacement; the proxy switches to
-            // insert mode on the "c" result once the edit is done.
-            return change_line(e) ? "c" : null
-        }
-        cancelOperator(e)
-        return null
-    }
-    const selection = e.isContentEditable ? e.ownerDocument.getSelection() : null
-    const originalNode = selection?.anchorNode
-    const originalOffset = selection?.anchorOffset
-    const originalPosition = selection ? null : applyToElem(e, input => input.selectionStart)
-    // cw keeps trailing whitespace out of the selection, unlike dw.
-    const selected = operator === "c" && motion === "w"
-        ? selectChangeWord(e)
-        : motion ? operatorMotions[motion]?.(e) ??
-            (vimMotions.has(motion) ? visual_motion(e, motion) : false)
-        : false
-    if (!selected) {
-        cancelOperator(e)
-        return null
-    }
-    return applyOperatorSelection(e, operator, () => {
-        if (selection && originalNode)
-            selection.setBaseAndExtent(originalNode, originalOffset, originalNode, originalOffset)
-        else if (originalPosition !== null)
-            applyToElem(e, input => input.setSelectionRange(originalPosition, originalPosition))
-    })
-}
-
-/** Use the focused editor's native undo history. */
-export function undo(e: HTMLElement): boolean {
-    if (!e || (e !== e.ownerDocument.activeElement && !e.contains(e.ownerDocument.activeElement)))
-        return false
-    return e.ownerDocument.execCommand("undo")
-}
-
-/** Reapply an edit from the focused editor's native undo history. */
-export function redo(e: HTMLElement): boolean {
-    if (!e || (e !== e.ownerDocument.activeElement && !e.contains(e.ownerDocument.activeElement)))
-        return false
-    return e.ownerDocument.execCommand("redo")
-}
-
-function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
-    if (!e) return false
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        const original = [
-            selection.anchorNode,
-            selection.anchorOffset,
-            selection.focusNode,
-            selection.focusOffset,
-        ] as const
-        const block = caretBlock(e)
-        if (!block) return false
-        const previous = before ? previousLineBlock(e, block) : null
-        return (async () => {
-            // Pages such as Jira keep their own editor caret and update it from
-            // selectionchange events, not directly from the DOM selection.
-            // Move inside text, yield one page turn, then give them the key.
-            // For O/P with a line above, enter at the end of that line: the
-            // page's caret then lands in the new line by itself.
-            const target = previous || block
-            const [boundaryNode, boundaryOffset] =
-                blockBoundary(target, previous ? true : !before)
-            selection.setBaseAndExtent(boundaryNode, boundaryOffset, boundaryNode, boundaryOffset)
-            await new Promise<void>(resolve => setTimeout(resolve, 0))
-            if (!selection.focusNode || !e.contains(selection.focusNode)) {
-                selection.setBaseAndExtent(...original)
-                return false
-            }
-            const oldBlock = block.previousElementSibling
-            const oldUnit = lineUnit(block).previousElementSibling
-            const html = e.innerHTML
-            const cancelled = dispatchSyntheticKey(e, "Enter")
-            if (!cancelled) await new Promise<void>(resolve => setTimeout(resolve, 0))
-            if (cancelled || e.innerHTML !== html) {
-                if (before && !previous) {
-                    // No line above to split: the page split at the caret
-                    // instead, pushing the text down into a new block and
-                    // leaving the caret with it, as ProseMirror does. The
-                    // opened line is the empty block or unit directly above
-                    // the caret's: move into it. Dispatching ArrowUp moved
-                    // nothing, because no editor acts on an arrow key that
-                    // the browser itself did not move the caret for.
-                    await new Promise<void>(resolve => setTimeout(resolve, 0))
-                    const focus = caretBlock(e)
-                    const settled = focus ? blockIsEmpty(focus) : false
-                    let opened: HTMLElement | null = null
-                    if (!settled && focus) {
-                        for (const candidate of [
-                            focus.previousElementSibling,
-                            lineUnit(focus).previousElementSibling,
-                        ]) {
-                            if (candidate instanceof HTMLElement &&
-                                candidate !== oldBlock && candidate !== oldUnit &&
-                                unitIsEmpty(candidate)) {
-                                opened = candidate
-                                break
-                            }
-                        }
-                    }
-                    if (!settled && !opened) {
-                        // The page's split has a shape we do not recognize.
-                        // Restore the selection and decline rather than
-                        // paste into the middle of a line. Any line the page
-                        // opened is its own Enter result.
-                        selection.setBaseAndExtent(...original)
-                        return false
-                    }
-                    if (opened) {
-                        const [node, offset] =
-                            blockBoundary(firstEditorBlock(opened), false)
-                        selection.setBaseAndExtent(node, offset, node, offset)
-                        // Let the page read the new selection before a
-                        // caller inserts the pasted text.
-                        await new Promise<void>(resolve => setTimeout(resolve, 0))
-                    }
-                }
-                return true
-            }
-            // Splitting a nested block would flatten lists or tables. Leave
-            // those to editor-aware pages and decline here if ignored.
-            if (block.parentNode !== e) {
-                selection.setBaseAndExtent(...original)
-                return false
-            }
-            const oldNext = block.nextElementSibling
-            const blockCount = e.children.length
-            const offset = before ? 0 : block.childNodes.length
-            selection.setBaseAndExtent(block, offset, block, offset)
-            if (!e.ownerDocument.execCommand("insertParagraph")) return false
-            const inserted = before ? block : block.nextElementSibling
-            if (!inserted || inserted.parentNode !== e ||
-                e.children.length !== blockCount + 1 || block.nextElementSibling === oldNext) {
-                e.ownerDocument.execCommand("undo")
-                return false
-            }
-            selection.setBaseAndExtent(inserted, 0, inserted, 0)
-            return true
-        })()
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLTextAreaElement) || input.selectionStart === null) return false
-        const caret = inputCaret(input)
-        const lineStart = input.value.lastIndexOf("\n", caret - 1) + 1
-        const newline = input.value.indexOf("\n", caret)
-        const position = before ? lineStart : newline < 0 ? input.value.length : newline
-        input.setSelectionRange(position, position)
-        if (!input.ownerDocument.execCommand("insertText", false, "\n")) return false
-        input.setSelectionRange(position + (before ? 0 : 1), position + (before ? 0 : 1))
-        return true
-    })
-}
-
-/** Open a new logical line below the current line and enter insert mode. */
-export const open_below = (e: HTMLElement) => openLine(e, false)
-
-/** Open a new logical line above the current line and enter insert mode. */
-export const open_above = (e: HTMLElement) => openLine(e, true)
-
-async function putRichLinewise(e: HTMLElement, text: string, before: boolean): Promise<boolean> {
-    const lines = text.replace(/\n$/, "").split("\n")
-    if (!await openLine(e, before)) return false
-    for (let i = 0; i < lines.length; i++) {
-        if (i > 0 && !await openLine(e, false)) return false
-        if (lines[i] &&
-            !e.ownerDocument.execCommand("insertText", false, lines[i])) return false
-    }
-    return true
-}
-
-function put(e: HTMLElement, text?: string, linewise = false, before = false): boolean | Promise<boolean> {
-    if (!e || text === undefined) return false
-    if (e.isContentEditable) {
-        if (linewise) return putRichLinewise(e, text, before)
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-        selection.collapse(selection.focusNode, selection.focusOffset)
-        if (!before) {
-            const node = selection.anchorNode
-            const offset = selection.anchorOffset
-            selection.modify("move", "forward", "character")
-            if (!selection.anchorNode || !e.contains(selection.anchorNode))
-                selection.setBaseAndExtent(node, offset, node, offset)
-        }
-        return e.ownerDocument.execCommand("insertText", false, text)
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null || input.selectionEnd === null) return false
-        const caret = inputCaret(input)
-        let position = caret
-        let insertion = text
-        if (linewise) {
-            const lineStart = input.value.lastIndexOf("\n", caret - 1) + 1
-            const newline = input.value.indexOf("\n", caret)
-            position = before ? lineStart : newline < 0 ? input.value.length : newline + 1
-            if (!before && newline < 0) insertion = "\n" + text.replace(/\n$/, "")
-        } else if (!before) {
-            const newline = input.value.indexOf("\n", caret)
-            position = Math.min(caret + 1, newline < 0 ? input.value.length : newline)
-        }
-        input.setSelectionRange(position, position)
-        return input.ownerDocument.execCommand("insertText", false, insertion)
-    })
-}
-
-/** Paste the unnamed register after the caret or below its line. */
-export const put_after = (e: HTMLElement, text?: string, linewise?: boolean) =>
-    put(e, text, linewise, false)
-
-/** Paste the unnamed register before the caret or above its line. */
-export const put_before = (e: HTMLElement, text?: string, linewise?: boolean) =>
-    put(e, text, linewise, true)
 
 /**
  * Insert text in the current input.

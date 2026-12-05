@@ -3,13 +3,13 @@
  * unchanged. */
 
 import { applyToElem } from "@src/lib/editor_utils"
-import { searchWrapIndex, wordTextBounds } from "@src/lib/editor_text"
+import { searchWrapIndex, wordTextBounds } from "@src/lib/vim/text"
 import {
     blockCaret,
     editorText,
     globalOffset,
     globalPointToDom,
-} from "@src/lib/editor_dom"
+} from "@src/lib/vim/dom"
 
 /** The last editor search per editor, for n and N. */
 const lastSearch = new WeakMap<HTMLElement, { query: string, backward: boolean }>()
