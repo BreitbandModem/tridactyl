@@ -426,6 +426,22 @@ Each step is independently shippable and leaves the local suite green.
    (heading intact, NEW a sibling block, neighbors untouched) instead
    of pinning Firefox's `<p>` vs `<div>` choice, so the editor sweep is
    green and regressions cannot hide behind a known failure.
+16. **Multi-line visual indent: landed.** `>`/`<` in `editorvisual` and
+   `editorvisualline` now indent or outdent every line the selection
+   spans instead of only the caret's or topmost line. Lines are
+   processed one at a time through the page's own Tab/Shift-Tab,
+   collapsing to each line's start first (a Tab on a whole selection
+   renests it in one go on Jira); indent runs bottom-up and outdent
+   top-down so restructuring one line cannot move the ones still to do,
+   and a line the page re-rendered away is skipped. The caret returns
+   to the selection's first line, as in Vim. Testing exposed that
+   `dispatchListKey` resolved the list item through `editorBlocks`,
+   which only returns leaf blocks: a parent `<li>` that had just gained
+   a nested list stopped being a block, so the next Tab declined. It
+   now resolves `closest("li")` from the caret's DOM point. Pinned in
+   `editor_indent` for a two- and a three-line linewise selection, a
+   reversed anchor, a top-down outdent, a character selection and the
+   textarea decline.
 
 ## 7. Risks and open questions
 
@@ -696,7 +712,7 @@ its own design questions; all were consciously postponed):
 3. **Registers** beyond the unnamed one (`"a`–`"z`, `+`/`*`), then
    macros (`q`/`@`). Deferred by explicit user decision.
 4. The small deferred commands: `dfx`/`ctx` (f/t as operator motions),
-   multi-line visual indent, `R`, regex/smartcase search, `gn`.
+   `R`, regex/smartcase search, `gn`.
 
 **Known gaps, none user-visible so far:**
 
