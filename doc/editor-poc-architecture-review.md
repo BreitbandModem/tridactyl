@@ -652,9 +652,9 @@ its own design questions; all were consciously postponed):
   site-specific history handling belongs in the rc (see the Jira
   `bindurl`), not the code.
 
-**Awaiting confirmation:** the user should re-validate Slack `ci\``
-after `592f0e63` (the change-start guarantee was built against a
-fixture that mimics it, but Slack itself has not been re-tested).
+**Confirmed in production:** Slack `ci\`` re-validated by the user after
+`592f0e63` — the caret now lands at the change start, closing the last
+open item at wrap-up. Nothing else awaits confirmation.
 
 **Upstream reality:** this is a local POC, not upstream-ready, and
 `AGENTS.md` sets hard constraints for any Tridactyl PR: first PR under
