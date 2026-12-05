@@ -28,6 +28,7 @@ bind --mode=input ge text.vim_motion backward_word_end
 bind --mode=input gE text.vim_motion backward_big_word_end
 bind --mode=input 0 text.vim_motion line_start
 bind --mode=input ^ text.vim_motion line_first_nonblank
+bind --mode=input _ text.vim_motion line_first_nonblank
 bind --mode=input $ text.vim_motion line_end
 bind --mode=input % text.vim_motion matching_bracket
 bind --mode=input { text.vim_motion previous_paragraph
