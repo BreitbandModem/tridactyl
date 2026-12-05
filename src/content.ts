@@ -23,8 +23,11 @@ import {
     contentState,
     addContentStateChangedListener,
     ContentStateChangedCallback,
-    isEditorFieldMode,
 } from "@src/content/state_content"
+import {
+    effectiveEditorMode,
+    syncEditorFieldMode,
+} from "@src/lib/vim/modes"
 
 import { CmdlineCmds } from "@src/content/commandline_cmds"
 import { EditorCmds } from "@src/content/editor"
@@ -424,7 +427,6 @@ function addStatusIndicator() {
     const updateStatusIndicator: ContentStateChangedCallback = async (property, oldMode, _oldValue, newValue) => {
         let mode = newValue
         let suffix = ""
-        let effectiveMode = ""
         if (property !== "mode") {
             if (property === "suffix") {
                 mode = oldMode
@@ -434,24 +436,10 @@ function addStatusIndicator() {
             }
         }
 
-        if (
-            dom.isTextEditable(activeElement()) &&
-            mode !== "ignore" &&
-            !isEditorFieldMode(mode)
-        ) {
-            effectiveMode = "insert"
-            // this doesn't work; statusIndicator.style is full of empty string
-            // statusIndicator.style.borderColor = "green !important"
-            // need to fix loss of focus by click: doesn't do anything here.
-        } else if (
-            mode === "insert" &&
-            !dom.isTextEditable(activeElement())
-        ) {
-            effectiveMode = "normal"
-            // statusIndicator.style.borderColor = "lightgray !important"
-        } else {
-            effectiveMode = mode
-        }
+        const effectiveMode = effectiveEditorMode(
+            mode,
+            dom.isTextEditable(activeElement()),
+        )
         let result = effectiveMode
         const modeindicatorshowkeys = config.get("modeindicatorshowkeys")
         if (modeindicatorshowkeys === "true" && suffix !== "") {
@@ -488,14 +476,7 @@ function addStatusIndicator() {
         statusIndicator.className =
             `${baseCls} ${privateCls} ${modeCls} ${invisibleCls}`
 
-        if (
-            indicatorVisible &&
-            (effectiveMode === "insert" || isEditorFieldMode(effectiveMode))
-        ) {
-            document.documentElement.dataset.tridactylFieldMode = effectiveMode
-        } else {
-            delete document.documentElement.dataset.tridactylFieldMode
-        }
+        syncEditorFieldMode(effectiveMode, indicatorVisible)
     }
     refreshStatusIndicator = () =>
         updateStatusIndicator("mode", contentState.mode, undefined, contentState.mode)
