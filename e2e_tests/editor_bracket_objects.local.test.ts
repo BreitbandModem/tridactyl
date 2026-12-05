@@ -1,8 +1,6 @@
-import { createServer } from "http"
-import { AddressInfo } from "net"
-import { By, Key } from "selenium-webdriver"
 import { Driver } from "selenium-webdriver/firefox"
 import { getDriver, quitDrivers } from "./utils"
+import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -12,33 +10,22 @@ jest.setTimeout(35000)
 // They work as operator motions (dib, cib) and as visual selections
 // (vib, vab).
 
-const server = createServer((request, response) => {
-    response.setHeader("Content-Type", "text/html")
-    const markup = request.url === "/rich"
-        ? '<div contenteditable="true" id="editor"><p>keep (old) and {curly} and [square]</p><p>a (b (c) d) e</p><p>(a [b] c)</p><p>go (x) now</p></div>'
-        : '<textarea id="editor"></textarea>'
-    response.end(`<!doctype html>${markup}`)
+const pages = new EditorPages({
+    "/rich": '<div contenteditable="true" id="editor"><p>keep (old) and {curly} and [square]</p><p>a (b (c) d) e</p><p>(a [b] c)</p><p>go (x) now</p></div>',
+    "/plain": '<textarea id="editor"></textarea>',
 })
-beforeAll(async () => {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-})
-afterAll(async () => {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-})
+
+beforeAll(() => pages.listen())
+afterAll(() => pages.close())
 afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, path: string) {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "v", "mode editorvisual")
-            await tri.config.set("inputmaps", "d", "text.operator_start d")
-            await tri.config.set("inputmaps", "c", "text.operator_start c")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/${path}`)
-    await driver.findElement(By.id("editor")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+    await setEditorConfig(driver, {
+        v: "mode editorvisual",
+        d: "text.operator_start d",
+        c: "text.operator_start c",
+    })
+    await openEditorPage(driver, pages.url(`/${path}`), "editor")
 }
 
 const place = (driver: Driver, paragraph: number, offset: number) => driver.executeScript(`

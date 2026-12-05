@@ -1,8 +1,7 @@
-import { createServer } from "http"
-import { AddressInfo } from "net"
 import { By, Key } from "selenium-webdriver"
 import { Driver } from "selenium-webdriver/firefox"
 import { getDriver, quitDrivers } from "./utils"
+import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -11,9 +10,8 @@ jest.setTimeout(35000)
 // outside lists they decline. The fake page below nests list items the
 // way a real editor would, and counts the keys it receives.
 
-const server = createServer((_request, response) => {
-    response.setHeader("Content-Type", "text/html")
-    response.end(`<!doctype html>
+const pages = new EditorPages({
+    "/": `<!doctype html>
         <div contenteditable="true" id="rich"><p>plain paragraph</p><ul id="list"><li id="one">alpha</li><li id="two">beta</li></ul></div>
         <textarea id="plain"></textarea>
         <script>
@@ -50,29 +48,20 @@ const server = createServer((_request, response) => {
                 }
                 selection.setBaseAndExtent(point[0], point[1], point[0], point[1])
             })
-        </script>`)
+        </script>`,
 })
 
-beforeAll(async () => {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-})
-afterAll(async () => {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-})
+beforeAll(() => pages.listen())
+afterAll(() => pages.close())
 afterEach(quitDrivers)
 
 async function openEditor(driver: Driver) {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", ">>", "text.editor_indent")
-            await tri.config.set("inputmaps", "<<", "text.editor_outdent")
-            await tri.config.set("inputmaps", "V", "text.visual_line_start")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id("rich")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+    await setEditorConfig(driver, {
+        ">>": "text.editor_indent",
+        "<<": "text.editor_outdent",
+        V: "text.visual_line_start",
+    })
+    await openEditorPage(driver, pages.url("/"), "rich")
 }
 
 const place = (driver: Driver, id: string, offset: number) => driver.executeScript(`

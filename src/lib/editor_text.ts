@@ -60,14 +60,18 @@ export function searchWrapIndex(
     backward: boolean,
 ): number | null {
     if (!query) return null
-    const found = backward
-        ? from >= query.length
-            ? text.lastIndexOf(query, from - query.length)
-            : -1
-        : text.indexOf(query, from)
-    const index = found >= 0 ? found
-        : backward ? text.lastIndexOf(query) : text.indexOf(query)
-    return index >= 0 ? index : null
+    if (backward) {
+        if (from >= query.length) {
+            const found = text.lastIndexOf(query, from - query.length)
+            if (found >= 0) return found
+        }
+        const wrapped = text.lastIndexOf(query)
+        return wrapped >= 0 ? wrapped : null
+    }
+    const found = text.indexOf(query, from)
+    if (found >= 0) return found
+    const wrapped = text.indexOf(query)
+    return wrapped >= 0 ? wrapped : null
 }
 
 /** Line end without editor-managed zero-width placeholders. */
@@ -352,38 +356,42 @@ export function quotePair(text: string, caret: number, quote = "\""): TextPair |
 }
 
 export function parenPair(text: string, caret: number): TextPair | null {
-    const pairs: TextPair[] = []
-    const openings: number[] = []
-    for (let i = 0; i < text.length; i++) {
-        if ((text[i] !== "(" && text[i] !== ")") || escapedAt(text, i)) continue
-        if (text[i] === "(") openings.push(i)
-        else if (openings.length) pairs.push([openings.pop(), i])
-    }
-    return closestPair(text, caret, pairs)
+    return pairedTarget(text, caret, parenClosers)
 }
 
+const parenClosers: Record<string, string> = { ")": "(" }
 const bracketClosers: Record<string, string> = { ")": "(", "}": "{", "]": "[" }
 
-/** The block object: the nearest pair of (), {} or [], nested by
- * type - a deliberate superset of Vim, whose ib/ab are aliases for
- * i(/a( only and whose braces are the separate iB/aB. A closer that
- * does not match the innermost opener pops it without pairing, so
- * malformed text pairs only what really matches. */
-export function bracketPair(text: string, caret: number): TextPair | null {
+/** The nearest pair of the configured opener/closer kinds, nested by
+ * kind. A closer that does not match the innermost opener pops it
+ * without pairing, so malformed text pairs only what really matches. */
+function pairedTarget(
+    text: string,
+    caret: number,
+    closers: Record<string, string>,
+): TextPair | null {
+    const openers = new Set(Object.values(closers))
     const pairs: TextPair[] = []
     const openings: Array<{ char: string, index: number }> = []
     for (let i = 0; i < text.length; i++) {
         const char = text[i]
-        if (char === "(" || char === "{" || char === "[") {
+        if (openers.has(char)) {
             if (escapedAt(text, i)) continue
             openings.push({ char, index: i })
-        } else if (bracketClosers[char] !== undefined) {
+        } else if (closers[char] !== undefined) {
             if (escapedAt(text, i)) continue
             const open = openings.pop()
-            if (open && open.char === bracketClosers[char]) pairs.push([open.index, i])
+            if (open && open.char === closers[char]) pairs.push([open.index, i])
         }
     }
     return closestPair(text, caret, pairs)
+}
+
+/** The block object: the nearest pair of (), {} or [], nested by
+ * type - a deliberate superset of Vim, whose ib/ab are aliases for
+ * i(/a( only and whose braces are the separate iB/aB. */
+export function bracketPair(text: string, caret: number): TextPair | null {
+    return pairedTarget(text, caret, bracketClosers)
 }
 
 export function wordTextBounds(text: string, caret: number, around: boolean, big = false, selected = false): TextPair | null {

@@ -23,6 +23,7 @@ import {
     contentState,
     addContentStateChangedListener,
     ContentStateChangedCallback,
+    isEditorFieldMode,
 } from "@src/content/state_content"
 
 import { CmdlineCmds } from "@src/content/commandline_cmds"
@@ -435,14 +436,8 @@ function addStatusIndicator() {
 
         if (
             dom.isTextEditable(activeElement()) &&
-            ![
-                "input",
-                "ignore",
-                "editorchar",
-                "editorvisual",
-                "editorvisualline",
-                "editoroperator",
-            ].includes(mode)
+            mode !== "ignore" &&
+            !isEditorFieldMode(mode)
         ) {
             effectiveMode = "insert"
             // this doesn't work; statusIndicator.style is full of empty string
@@ -495,14 +490,7 @@ function addStatusIndicator() {
 
         if (
             indicatorVisible &&
-            [
-                "input",
-                "insert",
-                "editorchar",
-                "editorvisual",
-                "editorvisualline",
-                "editoroperator",
-            ].includes(effectiveMode)
+            (effectiveMode === "insert" || isEditorFieldMode(effectiveMode))
         ) {
             document.documentElement.dataset.tridactylFieldMode = effectiveMode
         } else {

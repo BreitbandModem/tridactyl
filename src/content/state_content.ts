@@ -15,6 +15,20 @@ export type ModeName =
     | "editorchar"
     | "nmode"
 
+/** Modes that edit a focused field with Vim keys. All of them are
+ * text-editable states, so display code must not report them as plain
+ * insert mode. */
+export const editorFieldModes = [
+    "input",
+    "editorchar",
+    "editorvisual",
+    "editorvisualline",
+    "editoroperator",
+] as const
+
+export const isEditorFieldMode = (mode: string): boolean =>
+    (editorFieldModes as readonly string[]).includes(mode)
+
 export class PrevInput {
     inputId: string
     tab: number

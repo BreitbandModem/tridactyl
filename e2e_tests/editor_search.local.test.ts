@@ -1,8 +1,7 @@
-import { createServer } from "http"
-import { AddressInfo } from "net"
-import { By, Key } from "selenium-webdriver"
+import { Key } from "selenium-webdriver"
 import { Driver } from "selenium-webdriver/firefox"
 import { getDriver, quitDrivers } from "./utils"
+import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -12,37 +11,25 @@ jest.setTimeout(35000)
 // tests bind the search commands directly with fixed queries; the last
 // test drives the real / prompt through the command line.
 
-const server = createServer((request, response) => {
-    response.setHeader("Content-Type", "text/html")
-    const markup = request.url === "/start"
-        ? '<!doctype html><div contenteditable="true" id="rich"><p>beta gamma</p><p>delta beta epsilon</p></div><textarea id="plain"></textarea>'
-        : '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta gamma</p><p>delta beta epsilon</p><p>zeta beta eta</p></div><textarea id="plain"></textarea>'
-    response.end(markup)
+const pages = new EditorPages({
+    "/": '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta gamma</p><p>delta beta epsilon</p><p>zeta beta eta</p></div><textarea id="plain"></textarea>',
+    "/start": '<!doctype html><div contenteditable="true" id="rich"><p>beta gamma</p><p>delta beta epsilon</p></div><textarea id="plain"></textarea>',
 })
 
-beforeAll(async () => {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-})
-afterAll(async () => {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-})
+beforeAll(() => pages.listen())
+afterAll(() => pages.close())
 afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, id: string, path = "/") {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "/", "text.editor_search beta")
-            await tri.config.set("inputmaps", "?", "text.editor_search_backward beta")
-            await tri.config.set("inputmaps", "n", "text.editor_search_next")
-            await tri.config.set("inputmaps", "N", "text.editor_search_previous")
-            await tri.config.set("inputmaps", "*", "text.editor_search_word_forward")
-            await tri.config.set("inputmaps", "#", "text.editor_search_word_backward")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)
-    await driver.findElement(By.id(id)).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+    await setEditorConfig(driver, {
+        "/": "text.editor_search beta",
+        "?": "text.editor_search_backward beta",
+        n: "text.editor_search_next",
+        N: "text.editor_search_previous",
+        "*": "text.editor_search_word_forward",
+        "#": "text.editor_search_word_backward",
+    })
+    await openEditorPage(driver, pages.url(path), id)
 }
 
 const selection = (driver: Driver) => driver.executeScript<[string, string, number]>(`
@@ -88,15 +75,8 @@ test("backward search wraps to the last match", async () => {
 
 test("a miss declines without moving the caret", async () => {
     const driver = await getDriver()
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "/", "text.editor_search zzz")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id("rich")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+    await setEditorConfig(driver, { "/": "text.editor_search zzz" })
+    await openEditorPage(driver, pages.url("/"), "rich")
     await place(driver, 0, 3)
     await driver.actions().sendKeys("/").perform()
     expect(await selection(driver)).toEqual(["", "alpha beta gamma", 3])
@@ -153,15 +133,10 @@ test("backward search in a textarea wraps from the first match", async () => {
 
 test("the / prompt searches through the command line", async () => {
     const driver = await getDriver()
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "/", "composite fillcmdline text.editor_search")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id("rich")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+    await setEditorConfig(driver, {
+        "/": "composite fillcmdline text.editor_search",
+    })
+    await openEditorPage(driver, pages.url("/"), "rich")
     await place(driver, 0, 0)
     await driver.actions().sendKeys("/").perform()
     await driver.sleep(500)
