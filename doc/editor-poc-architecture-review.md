@@ -510,9 +510,10 @@ code alone:
    and Slack; the rc changes need `:source
    /home/matthias/git/tridactyl/tridactylrc`.
 
-The editor sweep is one
-`jest e2e_tests/editor_ e2e_tests/vim_motions --runInBand` batch (each
-test is a full Firefox round trip, so a generous timeout helps).
+The editor sweep (39 suites / 193 tests after the find-operator
+batch) is one `jest e2e_tests/editor_ e2e_tests/vim_motions
+--runInBand` batch (each test is a full Firefox round trip, so a
+generous timeout helps).
 
 ### 8.2 What lives where
 
@@ -521,6 +522,9 @@ test is a full Firefox round trip, so a generous timeout helps).
   visual motions, text objects and visual edits: `editor_visual.ts`
   (both re-exported by `editor.ts`). Pure string logic: everything in
   `editor_text.ts`. Block model and page delegation: `editor_dom.ts`.
+  The generated metadata does not enumerate `text.*` (typedoc cannot
+  expand the proxy's mapped type), so the runtime proxy over
+  `editor.ts`'s exports is the contract and re-exports are safe.
 - Mode wiring: default maps in `src/lib/config.ts`; the proxy's
   transition tables in `src/content/editor.ts`; the mode parsers and
   dead-end operator cancellation in `src/content/controller_content.ts`;
