@@ -1,0 +1,548 @@
+/**
+ * Block model for rich-text editing: every command that needs "where am I in
+ * text terms" works on the raw text of the caret's block, built by one
+ * TreeWalker pass - O(block), with no whole-document selection renders.
+ * Raw means: whitespace is not collapsed, hard breaks are newlines, a
+ * trailing <br> and editor placeholder text are invisible, like their
+ * rendering.
+ */
+import {
+    VimMotion,
+    backwardWordEndTarget,
+    bracketTarget,
+    firstNonBlank,
+    firstWordStart,
+    lineBounds,
+    vimWordTarget,
+    wordEndTarget,
+} from "@src/lib/editor_text"
+
+export const blockSelector = "p,h1,h2,h3,h4,h5,h6,div,li,pre,blockquote"
+
+export function topLevelBlocks(e: HTMLElement): HTMLElement[] {
+    const blocks = Array.from(e.children).filter(
+        (child): child is HTMLElement =>
+            child instanceof HTMLElement && child.matches(blockSelector),
+    )
+    return blocks.length ? blocks : [e]
+}
+
+export function editorBlocks(e: HTMLElement): HTMLElement[] {
+    const blocks = Array.from(e.querySelectorAll<HTMLElement>(blockSelector))
+        .filter(block => !block.querySelector(blockSelector))
+    return blocks.length ? blocks : [e]
+}
+
+export function lineUnit(block: HTMLElement): HTMLElement {
+    const item = block.closest("li")
+    return item && item !== block ? item : block
+}
+
+export function blockBoundary(block: HTMLElement, after: boolean): [Node, number] {
+    const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    let first: Text | null = null
+    let last: Text | null = null
+    while (walker.nextNode()) {
+        const text = walker.currentNode as Text
+        if (!text.length || isPlaceholderText(text)) continue
+        first = first || text
+        last = text
+    }
+    if (after)
+        return last ? [last, last.length] : [block, block.childNodes.length]
+    return first ? [first, 0] : [block, 0]
+}
+
+/** Zero-width placeholder that rich editors insert and manage themselves,
+ * e.g. ProseMirror's caret hack after a trailing hard break in Firefox.
+ * Editing it desynchronizes the editor's DOM from its internal model. */
+const placeholderChar = "\u200b"
+
+export function isPlaceholderText(node: Text): boolean {
+    return node.textContent === placeholderChar
+}
+
+export function lastEditorBlock(container: HTMLElement): HTMLElement {
+    const blocks = editorBlocks(container)
+    return blocks[blocks.length - 1] || container
+}
+
+export function firstEditorBlock(container: HTMLElement): HTMLElement {
+    const blocks = editorBlocks(container)
+    return blocks[0] || container
+}
+
+/** Range end for deleting a whole unit. Text end when the unit ends with
+ * text: Firefox strips neighboring whitespace at element-level delete
+ * endpoints. Element end after trailing hard breaks and editor placeholders
+ * so they are removed with the unit instead of leaking into the block above. */
+export function unitContentEnd(unit: HTMLElement): [Node, number] {
+    const [node, offset] = blockBoundary(unit, true)
+    return node !== unit && node === unit.lastChild
+        ? [node, offset]
+        : [unit, unit.childNodes.length]
+}
+
+/** A block with no visible text. Editor placeholder text does not count:
+ * this is what a page's Enter at the start of a line opens above the
+ * pushed-down text. */
+export function blockIsEmpty(block: HTMLElement): boolean {
+    return !buildBlockText(block).text.trim()
+}
+
+/** A unit whose blocks all have no visible text. */
+export function unitIsEmpty(unit: HTMLElement): boolean {
+    return editorBlocks(unit).every(blockIsEmpty)
+}
+
+/**
+ * The line immediately above a block, but only when pressing Enter at its end
+ * will create a new line in the same context. Reaching from a paragraph into
+ * the end of a preceding list or table would create the wrong kind of block.
+ */
+export function previousLineBlock(e: HTMLElement, block: HTMLElement): HTMLElement | null {
+    const listItem = block.closest("li")
+    if (listItem && listItem !== e) {
+        const previousItem = listItem.previousElementSibling
+        return previousItem?.tagName === "LI" ? lastEditorBlock(previousItem as HTMLElement) : null
+    }
+    const blocks = editorBlocks(e)
+    const index = blocks.indexOf(block)
+    if (index <= 0) return null
+    const previous = blocks[index - 1]
+    if (previous.closest("li,table")) return null
+    return previous
+}
+
+export interface BlockSegment {
+    node: Node
+    start: number
+    length: number
+    isBr: boolean
+}
+
+export interface BlockCaretModel {
+    block: HTMLElement
+    text: string
+    textOffset: number
+    focusNode: Node
+    focusOffset: number
+}
+
+export interface BlockPoint {
+    block: HTMLElement
+    offset: number
+}
+
+export function buildBlockText(
+    block: HTMLElement,
+    caret?: { node: Node; offset: number },
+): { text: string; segments: BlockSegment[]; caretTextOffset: number } {
+    const segments: BlockSegment[] = []
+    let caretTextOffset = -1
+    let length = 0
+    const walk = (node: Node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            const text = node as Text
+            if (isPlaceholderText(text)) {
+                if (caret && node === caret.node) caretTextOffset = length
+                return
+            }
+            if (caret && node === caret.node)
+                caretTextOffset = length + Math.min(caret.offset, text.length)
+            segments.push({ node, start: length, length: text.length, isBr: false })
+            length += text.length
+            return
+        }
+        if (node.nodeType === Node.ELEMENT_NODE) {
+            const element = node as Element
+            if (element.nodeName === "BR") {
+                if (caret && node === caret.node) caretTextOffset = length
+                segments.push({ node, start: length, length: 1, isBr: true })
+                length += 1
+                return
+            }
+            const children = element.childNodes
+            for (let i = 0; i < children.length; i++) {
+                if (caret && node === caret.node && i === caret.offset)
+                    caretTextOffset = length
+                walk(children[i])
+            }
+            if (caret && node === caret.node && caret.offset === children.length)
+                caretTextOffset = length
+        }
+    }
+    walk(block)
+    // A single trailing <br> renders no line of its own.
+    if (segments.length && segments[segments.length - 1].isBr) {
+        segments.pop()
+        length -= 1
+    }
+    if (caretTextOffset > length) caretTextOffset = length
+    let text = ""
+    for (const segment of segments)
+        text += segment.isBr ? "\n" : (segment.node as Text).textContent
+    return { text, segments, caretTextOffset }
+}
+
+/** The leaf block containing the caret's focus, or null. */
+/** Where the caret is, as a DOM point a block's text walk can find.
+ * Rich editors rewrite the DOM around the caret when they apply their
+ * own formatting - Jira turns `text` into a code span - and the DOM
+ * selection can come back re-anchored on an element above every block,
+ * the host or a wrapper, at an offset between its children. No block's
+ * walk ever visits such an element, so map that offset onto the first
+ * block at or after it, or the last one before it; every other caret is
+ * passed through as it is. */
+function caretPoint(
+    e: HTMLElement,
+    blocks: HTMLElement[],
+): { node: Node; offset: number } | null {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+    const node = selection.focusNode
+    const offset = selection.focusOffset
+    if (blocks.some(block => block === node || block.contains(node)) ||
+        node.nodeType !== Node.ELEMENT_NODE)
+        return { node, offset }
+    const anchor = node as Element
+    const inside = (child: Node | undefined, last: boolean): HTMLElement | undefined => {
+        if (!child) return undefined
+        const found = blocks.filter(block => block === child || child.contains(block))
+        return last ? found[found.length - 1] : found[0]
+    }
+    const following = inside(anchor.childNodes[offset], false)
+    if (following) return { node: following, offset: 0 }
+    const preceding = inside(anchor.childNodes[offset - 1], true)
+    return preceding ? { node: preceding, offset: preceding.childNodes.length } : null
+}
+
+export function caretBlock(e: HTMLElement): HTMLElement | null {
+    const blocks = editorBlocks(e)
+    const point = caretPoint(e, blocks)
+    if (!point) return null
+    return blocks.find(block => block === point.node || block.contains(point.node)) || null
+}
+
+/** The caret as its block, that block's raw text and the offset within it. */
+export function blockCaret(e: HTMLElement): BlockCaretModel | null {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+    const blocks = editorBlocks(e)
+    const point = caretPoint(e, blocks)
+    if (!point) return null
+    const block = blocks.find(b => b === point.node || b.contains(point.node))
+    if (!block) return null
+    const model = buildBlockText(block, point)
+    if (model.caretTextOffset < 0) return null
+    return {
+        block,
+        text: model.text,
+        textOffset: model.caretTextOffset,
+        focusNode: selection.focusNode,
+        focusOffset: selection.focusOffset,
+    }
+}
+
+/** DOM position for an offset in a block's raw text. */
+export function blockPointToDom(block: HTMLElement, offset: number): [Node, number] {
+    const { text, segments } = buildBlockText(block)
+    if (offset <= 0) {
+        const first = segments[0]
+        return first && !first.isBr ? [first.node, 0] : blockBoundary(block, false)
+    }
+    if (offset >= text.length) {
+        const last = segments[segments.length - 1]
+        if (last && !last.isBr) return [last.node, last.length]
+        return blockBoundary(block, true)
+    }
+    for (const segment of segments) {
+        if (offset < segment.start + segment.length) {
+            if (segment.isBr) {
+                const parent = segment.node.parentNode
+                return [parent, Array.prototype.indexOf.call(parent.childNodes, segment.node)]
+            }
+            return [segment.node, offset - segment.start]
+        }
+    }
+    return blockBoundary(block, true)
+}
+
+/** Place the collapsed caret at a block-local point. */
+export function setBlockCaret(e: HTMLElement, point: BlockPoint): boolean {
+    const [node, offset] = blockPointToDom(point.block, point.offset)
+    if (!node || !e.contains(node)) return false
+    const selection = e.ownerDocument.getSelection()
+    selection.setBaseAndExtent(node, offset, node, offset)
+    return true
+}
+
+/**
+ * Raw text of the whole editor, built from block texts joined by newlines.
+ * One TreeWalker per block, no selection renders. Serves the few semantics
+ * that span blocks (quote and paren pairs, %) which block-local text cannot
+ * express. Offsets in this text map back to blocks via blockStarts.
+ */
+export function editorTextModel(
+    e: HTMLElement,
+    model: BlockCaretModel,
+): { text: string; blocks: HTMLElement[]; blockStarts: number[]; caret: number } | null {
+    const blocks = editorBlocks(e)
+    const index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    const blockStarts: number[] = []
+    let text = ""
+    for (const block of blocks) {
+        blockStarts.push(text.length)
+        text += buildBlockText(block).text + "\n"
+    }
+    return {
+        text,
+        blocks,
+        blockStarts,
+        caret: blockStarts[index] + model.textOffset,
+    }
+}
+
+/** Map an offset in the whole-editor raw text to a block-local point. */
+export function globalPoint(
+    global: { blocks: HTMLElement[]; blockStarts: number[] },
+    offset: number,
+): BlockPoint {
+    let index = 0
+    for (let i = 0; i < global.blockStarts.length; i++) {
+        if (global.blockStarts[i] <= offset) index = i
+        else break
+    }
+    const block = global.blocks[index]
+    const text = buildBlockText(block).text
+    return { block, offset: Math.max(0, Math.min(offset - global.blockStarts[index], text.length)) }
+}
+
+/** DOM position for an offset in the whole-editor raw text. */
+export function globalPointToDom(
+    global: { blocks: HTMLElement[]; blockStarts: number[] },
+    offset: number,
+): [Node, number] {
+    const point = globalPoint(global, offset)
+    return blockPointToDom(point.block, point.offset)
+}
+
+/** Vim e/E: end of the next word, crossing blocks when this one runs out. */
+export function blockWordEndTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    big: boolean,
+): BlockPoint | null {
+    const blocks = editorBlocks(e)
+    let index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    let text = model.text
+    let caret = model.textOffset
+    while (index < blocks.length) {
+        const target = wordEndTarget(text, caret, big)
+        if (target !== caret) return { block: blocks[index], offset: target }
+        index++
+        if (index >= blocks.length) break
+        text = buildBlockText(blocks[index]).text
+        caret = 0
+    }
+    return null
+}
+
+/** Vim ge/gE: end of the previous word, crossing blocks backward. */
+export function blockBackwardWordEndTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    big: boolean,
+): BlockPoint | null {
+    const blocks = editorBlocks(e)
+    let index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    let text = model.text
+    let caret = model.textOffset
+    while (index >= 0) {
+        const target = backwardWordEndTarget(text, caret, big)
+        if (target !== caret) return { block: blocks[index], offset: target }
+        index--
+        if (index < 0) break
+        text = buildBlockText(blocks[index]).text
+        caret = text.length
+    }
+    return null
+}
+
+/** Vim w/b: start of the next or previous word, crossing blocks when this
+ * one has none. w in the caret's block consumes the word under the caret
+ * first; crossed-into blocks are searched from their edge. w only lands on
+ * word starts and falls back to the end of the last block when no later
+ * word exists, as Vim's w on the last line. */
+export function blockWordStartTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    direction: "forward" | "backward",
+): BlockPoint | null {
+    const blocks = editorBlocks(e)
+    const index = blocks.indexOf(model.block)
+    if (index < 0) return null
+    const target = vimWordTarget(model.text, model.textOffset, direction)
+    if (direction === "backward") {
+        if (target !== model.textOffset)
+            return { block: model.block, offset: target }
+        for (let i = index - 1; i >= 0; i--) {
+            const text = buildBlockText(blocks[i]).text
+            const previous = vimWordTarget(text, text.length, "backward")
+            if (previous !== text.length) return { block: blocks[i], offset: previous }
+        }
+        return null
+    }
+    if (target < model.text.length)
+        return { block: model.block, offset: target }
+    for (let i = index + 1; i < blocks.length; i++) {
+        const text = buildBlockText(blocks[i]).text
+        const next = firstWordStart(text)
+        if (next < text.length) return { block: blocks[i], offset: next }
+    }
+    const last = blocks[blocks.length - 1]
+    return { block: last, offset: buildBlockText(last).text.length }
+}
+
+/** Vim { and }: start of this or the neighbouring top-level block. */
+export function blockParagraphTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    direction: "forward" | "backward",
+): BlockPoint | null {
+    const blocks = topLevelBlocks(e)
+    const index = blocks.findIndex(block =>
+        block === model.block || block.contains(model.block))
+    if (index < 0) return null
+    if (direction === "forward") {
+        const next = blocks[index + 1]
+        if (next) return { block: next, offset: 0 }
+        const last = blocks[blocks.length - 1]
+        return { block: last, offset: buildBlockText(last).text.length }
+    }
+    // Already at the start of this block: the previous block's start instead.
+    const current = buildBlockText(blocks[index], {
+        node: model.focusNode,
+        offset: model.focusOffset,
+    })
+    if (current.caretTextOffset > 0) return { block: blocks[index], offset: 0 }
+    const previous = blocks[index - 1]
+    return previous ? { block: previous, offset: 0 } : { block: blocks[0], offset: 0 }
+}
+
+/** Vim C-u and C-d: ten top-level blocks up or down. */
+export function blockHalfPagePoint(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    delta: number,
+): BlockPoint | null {
+    const blocks = topLevelBlocks(e)
+    const index = blocks.findIndex(block =>
+        block === model.block || block.contains(model.block))
+    if (index < 0) return null
+    const target = index + delta
+    if (target < 0) return { block: blocks[0], offset: 0 }
+    if (target >= blocks.length) {
+        const last = blocks[blocks.length - 1]
+        return { block: last, offset: buildBlockText(last).text.length }
+    }
+    return { block: blocks[target], offset: 0 }
+}
+
+/** Block-local target for a motion of the block-local family. */
+export function blockMotionTarget(
+    e: HTMLElement,
+    model: BlockCaretModel,
+    motion: VimMotion | string,
+): BlockPoint | null {
+    switch (motion) {
+        case "line_start":
+            return { block: model.block, offset: lineBounds(model.text, model.textOffset)[0] }
+        case "line_first_nonblank": {
+            const [start, end] = lineBounds(model.text, model.textOffset)
+            return { block: model.block, offset: firstNonBlank(model.text, start, end) }
+        }
+        case "line_end":
+            return { block: model.block, offset: lineBounds(model.text, model.textOffset)[1] }
+        case "word_end":
+        case "big_word_end":
+            return blockWordEndTarget(e, model, motion === "big_word_end")
+        case "backward_word_end":
+        case "backward_big_word_end":
+            return blockBackwardWordEndTarget(e, model, motion === "backward_big_word_end")
+        case "previous_paragraph":
+            return blockParagraphTarget(e, model, "backward")
+        case "next_paragraph":
+            return blockParagraphTarget(e, model, "forward")
+        case "half_page_up":
+            return blockHalfPagePoint(e, model, -10)
+        case "half_page_down":
+            return blockHalfPagePoint(e, model, 10)
+        case "matching_bracket": {
+            // Pairs can span blocks: search the whole-editor raw text.
+            const global = editorTextModel(e, model)
+            if (!global) return null
+            const target = bracketTarget(global.text, global.caret)
+            return target === null ? null : globalPoint(global, target)
+        }
+        case "document_start":
+            return { block: editorBlocks(e)[0], offset: 0 }
+        case "document_end": {
+            const blocks = editorBlocks(e)
+            const last = blocks[blocks.length - 1]
+            return { block: last, offset: buildBlockText(last).text.length }
+        }
+        default:
+            return null
+    }
+}
+
+export function dispatchSyntheticKey(e: HTMLElement, key: string, shift = false): boolean {
+    const focus = e.ownerDocument.activeElement
+    const target = focus && (focus === e || e.contains(focus)) ? focus : e
+    const event = new KeyboardEvent("keydown", {
+        key,
+        code: key,
+        bubbles: true,
+        cancelable: true,
+        shiftKey: shift,
+    })
+    // A canceling handler, such as Jira's editor, has taken responsibility for
+    // the edit. Otherwise the page ignored it and the native path remains.
+    return !target.dispatchEvent(event)
+}
+
+/**
+ * Delete a rich-editor selection that the caller has just applied. Pages
+ * such as Jira keep their own selection state, updated from selectionchange,
+ * and rebase raw DOM deletions flakily; yield one page turn and give them
+ * a Backspace so their own handler can delete through their model, as open
+ * lines do with Enter. Falls back to the native command when nobody takes
+ * responsibility. Returns whether a deletion happened or was delegated.
+ */
+export function deleteRichSelection(
+    e: HTMLElement,
+    native: () => boolean,
+): Promise<boolean> {
+    return (async () => {
+        const selection = e.ownerDocument.getSelection()
+        const range = selection?.rangeCount
+            ? selection.getRangeAt(0).cloneRange()
+            : null
+        const html = e.innerHTML
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        const consumed = dispatchSyntheticKey(e, "Backspace")
+        if (consumed || e.innerHTML !== html) return true
+        // Nobody took it: re-apply the range (the page may have reacted to
+        // the selection change) and delete natively.
+        if (range && selection)
+            selection.setBaseAndExtent(
+                range.startContainer, range.startOffset,
+                range.endContainer, range.endOffset,
+            )
+        return native()
+    })()
+}

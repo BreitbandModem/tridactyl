@@ -14,10 +14,12 @@ import {
 
 import * as hinting from "@src/content/hinting"
 import * as gobblemode from "@src/parsers/gobblemode"
+import * as editorcharmode from "@src/parsers/editorcharmode"
 import * as generic from "@src/parsers/genericmode"
 import * as nmode from "@src/parsers/nmode"
 import * as Messaging from "@src/lib/messaging"
 import * as config from "@src/lib/config"
+import * as keypressoverlay from "@src/content/keypressoverlay"
 import { mode2maps } from "@src/lib/binding"
 
 const logger = new Logger("controller")
@@ -173,6 +175,10 @@ function* ParserController() {
         hint: hinting.parser,
         gobble: gobblemode.parser,
         visual: keys => generic.parser("vmaps", keys, isCountAware()),
+        editorvisual: keys => generic.parser("editorvisualmaps", keys, false),
+        editorvisualline: keys => generic.parser("editorvisuallinemaps", keys, false),
+        editoroperator: keys => generic.parser("editoroperatormaps", keys, false),
+        editorchar: keys => editorcharmode.parser(keys),
         nmode: nmode.parser,
     }
 
@@ -232,7 +238,11 @@ function* ParserController() {
                     currentMode !== "nmode" &&
                     currentMode !== "ignore" &&
                     currentMode !== "hint" &&
-                    currentMode !== "input"
+                    currentMode !== "input" &&
+                    currentMode !== "editorvisual" &&
+                    currentMode !== "editorvisualline" &&
+                    currentMode !== "editoroperator" &&
+                    currentMode !== "editorchar"
                 ) {
                     if (textEditable) {
                         if (currentMode !== "insert") {
@@ -241,7 +251,14 @@ function* ParserController() {
                     } else if (currentMode === "insert") {
                         contentState.mode = "normal"
                     }
-                } else if (currentMode === "input" && !textEditable) {
+                } else if (
+                    (currentMode === "input" ||
+                        currentMode === "editorvisual" ||
+                        currentMode === "editorvisualline" ||
+                        currentMode === "editoroperator" ||
+                        currentMode === "editorchar") &&
+                    !textEditable
+                ) {
                     contentState.mode = "normal"
                 }
 
@@ -262,11 +279,43 @@ function* ParserController() {
                     response,
                 )
 
-                if (response.isMatch && !(keyevent instanceof MinimalKey)) {
-                    canceller.push(keyevent)
+                if (!(keyevent instanceof MinimalKey)) {
+                    const blockUnmapped =
+                        !response.isMatch &&
+                        (contentState.mode === "editorvisual" ||
+                            contentState.mode === "editorvisualline" ||
+                            contentState.mode === "editoroperator" ||
+                            (contentState.mode === "input" &&
+                                config.get("inputmodeblockunmapped") === "true")) &&
+                        textEditable &&
+                        keyevent.type === "keydown" &&
+                        !keyevent.ctrlKey &&
+                        !keyevent.altKey &&
+                        !keyevent.metaKey &&
+                        ([...keyevent.key].length === 1 ||
+                            ["Backspace", "Delete", "Enter"].includes(keyevent.key))
+                    if (response.isMatch || blockUnmapped) canceller.push(keyevent)
+                    // A key that neither matches nor can extend a pending
+                    // editor operator cancels it, as Vim cancels an
+                    // operator fed an invalid key: operator-pending has no
+                    // visible state, so a dead end must not strand the user
+                    // in a mode that blocks every key. Prefix keys (g, i,
+                    // a...) keep their buffer and never reach this.
+                    if (blockUnmapped &&
+                        contentState.mode === "editoroperator" &&
+                        response.keys.length === 0) {
+                        exstr = "text.operator_cancel"
+                        break
+                    }
                 }
 
+                const mapstrs = mapstrsForMode(contentState.mode)
                 if (response.exstr) {
+                    if (response.isMatch) {
+                        keypressoverlay.showKeys(
+                            formatKeysForModeIndicator(keyEvents, mapstrs),
+                        )
+                    }
                     exstr = response.exstr
                     break
                 } else {
@@ -274,8 +323,11 @@ function* ParserController() {
                     // show current keyEvents as a suffix of the contentState
                     const suffix = formatKeysForModeIndicator(
                         keyEvents,
-                        mapstrsForMode(contentState.mode),
+                        mapstrs,
                     )
+                    if (response.keys.length > 0) {
+                        keypressoverlay.showKeys(suffix)
+                    }
                     if (previousSuffix !== suffix) {
                         contentState.suffix = suffix
                         previousSuffix = suffix

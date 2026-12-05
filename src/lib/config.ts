@@ -247,6 +247,118 @@ export class default_config {
         "🕷🕷INHERITS🕷🕷": "imaps",
     }
 
+    /** Block unbound printable and editing keys in input mode while focused on an editable field. */
+    inputmodeblockunmapped: "true" | "false" = "false"
+
+    /** Motions for selecting text inside editable fields. Enter with `bind --mode=input v mode editorvisual`. */
+    editorvisualmaps: Record<string, string> = {
+        // Leaving the mode deselects: the caret lands on the selection's
+        // own end, as in Vim.
+        "<Escape>": "composite text.visual_deselect ; mode input",
+        "<C-[>": "composite text.visual_deselect ; mode input",
+        h: "text.visual_backward_char",
+        j: "text.visual_next_line",
+        k: "text.visual_previous_line",
+        l: "text.visual_forward_char",
+        o: "text.visual_swap_ends",
+        w: "text.visual_forward_word",
+        b: "text.visual_backward_word",
+        e: "text.visual_motion word_end",
+        E: "text.visual_motion big_word_end",
+        ge: "text.visual_motion backward_word_end",
+        gE: "text.visual_motion backward_big_word_end",
+        "0": "text.visual_motion line_start",
+        "^": "text.visual_motion line_first_nonblank",
+        _: "text.visual_motion line_first_nonblank",
+        $: "text.visual_motion line_end",
+        "%": "text.visual_motion matching_bracket",
+        "{": "text.visual_motion previous_paragraph",
+        "}": "text.visual_motion next_paragraph",
+        gg: "text.visual_motion document_start",
+        G: "text.visual_motion document_end",
+        "<C-u>": "text.visual_motion half_page_up",
+        "<C-d>": "text.visual_motion half_page_down",
+        d: "text.visual_delete",
+        x: "text.visual_delete",
+        c: "text.visual_change",
+        y: "text.visual_yank",
+        p: "text.visual_put",
+        "i\"": "text.visual_inside_quotes",
+        "a\"": "text.visual_around_quotes",
+        "i'": "text.visual_inside_single_quotes",
+        "a'": "text.visual_around_single_quotes",
+        "i`": "text.visual_inside_backticks",
+        "a`": "text.visual_around_backticks",
+        "i(": "text.visual_inside_parens",
+        "a(": "text.visual_around_parens",
+        ib: "text.visual_inside_brackets",
+        ab: "text.visual_around_brackets",
+        iw: "text.visual_inside_word",
+        aw: "text.visual_around_word",
+        iW: "text.visual_inside_big_word",
+        aW: "text.visual_around_big_word",
+        ">": "text.visual_indent",
+        "<": "text.visual_outdent",
+    }
+
+    /** Select whole editor lines. Enter with `bind --mode=input V text.visual_line_start`. */
+    editorvisuallinemaps: Record<string, string> = {
+        // Leaving the mode deselects into the focus line's start: the
+        // block-range selection has no text-level caret of its own.
+        "<Escape>": "composite text.visual_line_deselect ; mode input",
+        "<C-[>": "composite text.visual_line_deselect ; mode input",
+        j: "text.visual_line_next",
+        k: "text.visual_line_previous",
+        o: "text.visual_line_swap_ends",
+        d: "text.visual_delete",
+        x: "text.visual_delete",
+        c: "text.visual_line_change",
+        y: "text.visual_line_yank",
+        p: "text.visual_line_put",
+        ">": "text.visual_line_indent",
+        "<": "text.visual_line_outdent",
+    }
+
+    /** Follow-up motions for opt-in `d`/`c` editor operators. */
+    editoroperatormaps: Record<string, string> = {
+        "<Escape>": "text.operator_cancel",
+        "<C-[>": "text.operator_cancel",
+        w: "text.operator_apply w",
+        b: "text.operator_apply b",
+        e: "text.operator_apply word_end",
+        E: "text.operator_apply big_word_end",
+        ge: "text.operator_apply backward_word_end",
+        gE: "text.operator_apply backward_big_word_end",
+        "0": "text.operator_apply line_start",
+        "^": "text.operator_apply line_first_nonblank",
+        _: "text.operator_apply line_first_nonblank",
+        $: "text.operator_apply line_end",
+        "%": "text.operator_apply matching_bracket",
+        "{": "text.operator_apply previous_paragraph",
+        "}": "text.operator_apply next_paragraph",
+        gg: "text.operator_apply document_start",
+        G: "text.operator_apply document_end",
+        "<C-u>": "text.operator_apply half_page_up",
+        "<C-d>": "text.operator_apply half_page_down",
+        d: "text.operator_apply line",
+        c: "text.operator_apply line",
+        "i(": "text.operator_apply inside_parens",
+        "a(": "text.operator_apply around_parens",
+        ib: "text.operator_apply inside_brackets",
+        ab: "text.operator_apply around_brackets",
+        "i\"": "text.operator_apply inside_quotes",
+        "a\"": "text.operator_apply around_quotes",
+        "i'": "text.operator_apply inside_single_quotes",
+        "a'": "text.operator_apply around_single_quotes",
+        "i`": "text.operator_apply inside_backticks",
+        "a`": "text.operator_apply around_backticks",
+        iw: "text.operator_apply inside_word",
+        aw: "text.operator_apply around_word",
+        iW: "text.operator_apply inside_big_word",
+        aW: "text.operator_apply around_big_word",
+        y: "text.operator_apply line",
+    }
+
     /**
      * Disable Tridactyl almost completely within a page, e.g. `seturl ^https?://mail.google.com superignore true`. Only takes affect on page reload.
      *
@@ -304,6 +416,7 @@ export class default_config {
         $: "scrollto 100 x",
         // "0": "scrollto 0 x", // will get interpreted as a count
         "^": "scrollto 0 x",
+        _: "scrollto 0 x",
         H: "back",
         L: "forward",
         "<C-o>": "jumpprev",
@@ -1483,6 +1596,14 @@ export class default_config {
 
     /** Show the Ex command that `:repeat` would execute. */
     modeindicatorshowlastex: "true" | "false" = "false"
+
+    /**
+     * Show keys that are mapped to Tridactyl actions in an overlay banner.
+     *
+     * Useful for recording demos. Key sequences are shown as they are typed
+     * and fade out two seconds after the last mapped key.
+     */
+    keypressoverlay: "true" | "false" = "false"
 
     /** Names of Ex commands that do not replace the command executed by `:repeat`. */
     repeatblacklist: string[] = []

@@ -423,7 +423,7 @@ function addStatusIndicator() {
     const updateStatusIndicator: ContentStateChangedCallback = async (property, oldMode, _oldValue, newValue) => {
         let mode = newValue
         let suffix = ""
-        let result = ""
+        let effectiveMode = ""
         if (property !== "mode") {
             if (property === "suffix") {
                 mode = oldMode
@@ -435,9 +435,15 @@ function addStatusIndicator() {
 
         if (
             dom.isTextEditable(activeElement()) &&
-            !["input", "ignore"].includes(mode)
+            ![
+                "input",
+                "ignore",
+                "editorvisual",
+                "editorvisualline",
+                "editoroperator",
+            ].includes(mode)
         ) {
-            result = "insert"
+            effectiveMode = "insert"
             // this doesn't work; statusIndicator.style is full of empty string
             // statusIndicator.style.borderColor = "green !important"
             // need to fix loss of focus by click: doesn't do anything here.
@@ -445,11 +451,12 @@ function addStatusIndicator() {
             mode === "insert" &&
             !dom.isTextEditable(activeElement())
         ) {
-            result = "normal"
+            effectiveMode = "normal"
             // statusIndicator.style.borderColor = "lightgray !important"
         } else {
-            result = mode
+            effectiveMode = mode
         }
+        let result = effectiveMode
         const modeindicatorshowkeys = config.get("modeindicatorshowkeys")
         if (modeindicatorshowkeys === "true" && suffix !== "") {
             result = mode + " " + suffix
@@ -477,14 +484,28 @@ function addStatusIndicator() {
         const privateCls = browser.extension.inIncognitoContext
             ? "TridactylPrivate"
             : ""
-        const invisibleCls =
-            config.get("modeindicator") !== "true" ||
-            config.get("modeindicatormodes", mode) === "false"
-                ? "TridactylInvisible"
-                : ""
+        const indicatorVisible =
+            config.get("modeindicator") === "true" &&
+            config.get("modeindicatormodes", mode) !== "false"
+        const invisibleCls = indicatorVisible ? "" : "TridactylInvisible"
 
         statusIndicator.className =
             `${baseCls} ${privateCls} ${modeCls} ${invisibleCls}`
+
+        if (
+            indicatorVisible &&
+            [
+                "input",
+                "insert",
+                "editorvisual",
+                "editorvisualline",
+                "editoroperator",
+            ].includes(effectiveMode)
+        ) {
+            document.documentElement.dataset.tridactylFieldMode = effectiveMode
+        } else {
+            delete document.documentElement.dataset.tridactylFieldMode
+        }
     }
     refreshStatusIndicator = () =>
         updateStatusIndicator("mode", contentState.mode, undefined, contentState.mode)
@@ -503,8 +524,13 @@ config.getAsync("modeindicator").then(mode => {
     if (mode === "true") addStatusIndicator()
 })
 config.addChangeListener("modeindicator", (_, newValue) => {
-    if (newValue === "true") addStatusIndicator()
-    else statusIndicator?.remove()
+    if (newValue === "true") {
+        addStatusIndicator()
+        refreshStatusIndicator?.()
+    } else {
+        statusIndicator?.remove()
+        delete document.documentElement.dataset.tridactylFieldMode
+    }
 })
 
 let leaveGithubAlone = false // don't wait for the config before adding the listener
@@ -548,7 +574,7 @@ function selectionChanged(event: Event) {
         return
     }
     // TODO: make use of submodeconfigs (excmds.setmode)
-    if (["ex", "ignore", "hint", "visual"].includes(contentState.mode)) {
+    if (["ex", "ignore", "hint", "visual", "editorvisual", "editorvisualline", "editoroperator"].includes(contentState.mode)) {
         return
     }
     if (config.get("visualenterauto") == "false") return
