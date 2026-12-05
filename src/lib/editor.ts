@@ -638,7 +638,10 @@ export function delete_under_caret(e: HTMLElement): boolean {
             selection.collapse(selection.anchorNode, selection.anchorOffset)
             return false
         }
-        return e.ownerDocument.execCommand("insertText", false, "")
+        const point = { block: model.block, offset: model.textOffset }
+        const deletion = e.ownerDocument.execCommand("insertText", false, "")
+        keepChangeCaret(e, point, deletion)
+        return deletion
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
@@ -663,8 +666,11 @@ export function delete_to_line_end(e: HTMLElement): boolean | Promise<boolean> {
         const [node, offset] = blockPointToDom(model.block, lineEnd)
         if (!node || !e.contains(node)) return false
         selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
-        return deleteRichSelection(e,
+        const point = { block: model.block, offset: model.textOffset }
+        const deletion = deleteRichSelection(e,
             () => e.ownerDocument.execCommand("insertText", false, ""))
+        keepChangeCaret(e, point, deletion)
+        return deletion
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false

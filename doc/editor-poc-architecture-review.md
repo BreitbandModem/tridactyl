@@ -411,6 +411,21 @@ Each step is independently shippable and leaves the local suite green.
    bounds, cw, paragraphs, half-page line moves and `%`. (f) The six
    touched e2e suites share `editor_fixture.ts` (page server, common
    bindings, navigation) instead of thirty-line copies.
+15. **The change-caret guarantee now covers the d/x family: landed.**
+   `D`/`C` (`delete_to_line_end`) and `x` (`delete_under_caret`) capture
+   the block-local caret before deleting and reuse `keepChangeCaret`
+   after it, so a page that resets the caret on a programmatic
+   deletion cannot move the change start. Pinned in
+   `editor_change_caret` against a fixture whose input handler drops
+   the caret at the block start, for D, C and x, plus the typed
+   replacement landing at the restored point. `dd` is deliberately
+   unchanged: it removes the caret's block instead of editing text, and
+   its native fallback already places the caret at the following line's
+   start; a new multi-paragraph pin in the same suite covers it. The
+   frozen `editor_open_lines` heading test now asserts its intent
+   (heading intact, NEW a sibling block, neighbors untouched) instead
+   of pinning Firefox's `<p>` vs `<div>` choice, so the editor sweep is
+   green and regressions cannot hide behind a known failure.
 
 ## 7. Risks and open questions
 
@@ -438,8 +453,8 @@ Each step is independently shippable and leaves the local suite green.
 
 ## 8. Handover: how to pick this up
 
-Written at the wrap-up (commit `592f0e63`, branch `feature/vim-edit`) so a
-future agent can continue without re-deriving the workflow.
+Written at the wrap-up and kept current through the follow-up batches so
+a future agent can continue without re-deriving the workflow.
 
 ### 8.1 The validation loop
 
@@ -465,9 +480,9 @@ code alone:
    and Slack; the rc changes need `:source
    /home/matthias/git/tridactyl/tridactylrc`.
 
-One test is frozen on purpose: `editor_open_lines.local.test.ts` expects
-`<p>NEW</p>` where Firefox actually produces `<div>NEW</div>`. Run that
-suite with `-t 'o opens|O opens|o creates|O places|declines nested'`.
+The editor sweep is 38 suites / 174 tests; run it as one
+`jest e2e_tests/editor_ e2e_tests/vim_motions --runInBand` batch (each
+test is a full Firefox round trip, so a generous timeout helps).
 
 ### 8.2 What lives where
 
@@ -661,33 +676,30 @@ Each of these cost a debugging session; none is obvious from the code.
 
 ## 11. What is open at wrap-up
 
-State: branch `feature/vim-edit`, tip `592f0e63` ("c leaves the caret
-where the changed text began"), tree clean, add-on built as
-`web-ext-artifacts/tridactyl-1.25.1.zip`. The user's own commits are
-interleaved in the history (vim theme, C-r redo, mode-coloured editor,
-visual-hints-return-to-input) — treat them as load-bearing user
-preferences, not POC scaffolding to clean up.
+State: branch `feature/vim-edit`, tree clean apart from the user's
+parallel changes (`.gitignore`, `src/manifest.json`, `doc/editor-demo.txt`,
+`mise.toml`), add-on built as `web-ext-artifacts/tridactyl-1.25.2.zip`.
+The user's own commits are interleaved in the history (vim theme, C-r
+redo, mode-coloured editor, visual-hints-return-to-input) — treat them
+as load-bearing user preferences, not POC scaffolding to clean up.
 
 **Deferred features, in the recommended order** (each is a batch with
 its own design questions; all were consciously postponed):
 
 1. **Counts** (`3w`, `d2w`) — touches the controller parser, the
    operator maps and every motion; do this first because dot-repeat and
-   registers build on the count-aware plumbing.
+   registers build on the count-aware plumbing. Deferred again by
+   explicit user decision.
 2. **Dot-repeat** (`.`) — needs a recorded edit description per change
    path; the change-caret point machinery is a natural place to hang it.
+   Deferred by explicit user decision.
 3. **Registers** beyond the unnamed one (`"a`–`"z`, `+`/`*`), then
-   macros (`q`/`@`).
+   macros (`q`/`@`). Deferred by explicit user decision.
 4. The small deferred commands: `dfx`/`ctx` (f/t as operator motions),
    multi-line visual indent, `R`, regex/smartcase search, `gn`.
 
 **Known gaps, none user-visible so far:**
 
-- `C` (delete to line end) uses its own path and has no change-start
-  caret guarantee; if Slack misplaces it as it did `ci\``, add the same
-  compare-then-restore around `delete_to_line_end` — the pattern is
-  two lines now that `keepChangeCaret` exists. The `d`/`x` family is
-  likewise uncovered; no report to date.
 - `caretPoint`'s re-anchor mapping prefers the *following* block, while
   Firefox's own `h` from a host-level anchor moves to the preceding
   text end. One block of asymmetry in a state that should never persist
