@@ -1,3 +1,0 @@
-# The Vim-like editor POC is opt-in and lives in contrib/vim-edit.rc.
-# Sourcing it needs the native messenger (`:nativeinstall`).
-source ~/git/tridactyl/contrib/vim-edit.rc
