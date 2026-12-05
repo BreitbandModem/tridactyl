@@ -319,6 +319,15 @@ Each step is independently shippable and leaves the local suite green.
    quotes misdirect: a quote typed after a word character becomes
    close-shaped - Jira turns i"abc" into i”abc” - so a close-shaped
    quote with none open starts a pair instead of being skipped.
+10. **Jira's code spans are span.code: landed.** Atlassian's ADF renders
+   the inline code mark as `<span class="code" spellcheck="false">`
+   (it parses code, tt and pre-wrap/monospace spans too), so `i\``
+   found nothing on real Jira - the PM sandbox fixture used `<code>`.
+   Code-span detection now takes code, tt and span.code through one
+   predicate; everything downstream (text-level endpoints, literal-pair
+   priority, on-line jump) is unchanged. Slack's caret jump after `ci\``
+   was left alone per decision: site-specific; undo/redo re-tested
+   working, so no delegation change there either.
 
 ## 7. Risks and open questions
 
