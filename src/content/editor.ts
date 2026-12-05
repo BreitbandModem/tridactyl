@@ -29,6 +29,9 @@ interface CommandMeta {
     exit?: ModeName
     /** Wait for one captured character after the command succeeds (f/t/r). */
     arms?: boolean
+    /** Finish a d/c/y operator: the result is an operator outcome, not a
+     * plain command, so the proxy switches mode and stores yanks. */
+    operator?: boolean
     /** Take the unnamed register as the arguments, ignoring any given. */
     register?: boolean
     /** Return text for the unnamed register: charwise or linewise. */
@@ -60,7 +63,8 @@ const commandMeta: Record<string, CommandMeta> = {
     visual_outdent: { exit: "input" },
     visual_line_indent: { exit: "input" },
     visual_line_outdent: { exit: "input" },
-    vim_char_apply: { exit: "input" },
+    vim_char_apply: { operator: true },
+    operator_apply: { operator: true },
     // Registers.
     put_after: { register: true },
     put_before: { register: true },
@@ -105,7 +109,7 @@ export const EditorCmds = new Proxy(_EditorCmds, {
                 // f/t/F/T/r: capture the next key as the character.
                 editorcharmode.arm("text.vim_char_apply")
                 contentState.mode = "editorchar"
-            } else if (command === "operator_apply") {
+            } else if (meta.operator) {
                 if (result && typeof result === "object" && result.operator === "y")
                     return yank(result.text, result.linewise)
                 // The operator is over, succeeded or not: a failure must

@@ -1111,43 +1111,89 @@ export const vim_till_backward = (e: HTMLElement) => armChar(e, "T")
 /** Vim r: wait for the character to replace the one under the caret. */
 export const vim_replace = (e: HTMLElement) => armChar(e, "r")
 
-/** The character captured by the editorchar mode, running the command
- * that armed it. The code point arrives as a string: the commandline
- * frame forwards editor functions as strings. */
-export function vim_char_apply(e: HTMLElement, code?: string): boolean {
+/** The range an operator applies to for an f/t/F/T target. Vim's f/F
+ * include the found character, t/T stop before it; in this insertion
+ * point model that means the target's neighbouring offset on the far
+ * side. A target equal to the caret is a zero-width motion, which Vim
+ * aborts. */
+function findOperatorRange(
+    caret: number,
+    target: number,
+    kind: "f" | "t" | "F" | "T",
+): [number, number] | null {
+    if (target === caret) return null
+    return kind === "f" || kind === "t"
+        ? [caret, target + 1]
+        : [target, caret + 1]
+}
+
+/** Apply the character captured by the editorchar mode, running the
+ * command that armed it. The code point arrives as a string: the
+ * commandline frame forwards editor functions as strings. When an
+ * operator is pending (dfx, ctx), the captured character is its
+ * motion instead of a plain move. */
+export function vim_char_apply(
+    e: HTMLElement,
+    code?: string,
+): boolean | "d" | "c" | YankResult | null {
     const kind = pendingCharKind
     pendingCharKind = null
     if (!e || code === undefined || !kind) return false
     const char = String.fromCodePoint(Number(code))
     if (kind === "r") return replaceChar(e, char)
     const kind4 = kind
+    const operator = editorOperators.get(e) || null
     const move = (text: string, caret: number, repeat: boolean) => {
         const target = vimFindTarget(text, caret, char, kind4, repeat)
         if (target === null) return null
         lastFind.set(e, { char, kind: kind4 })
         return target
     }
+    const abort = () => {
+        editorOperators.delete(e)
+        return false
+    }
     if (e.isContentEditable) {
         const model = blockCaret(e)
-        if (!model) return false
+        if (!model) return abort()
         const target = move(model.text, model.textOffset, false)
-        if (target === null) return false
-        return setBlockCaret(e, { block: model.block, offset: target })
+        if (target === null) return abort()
+        if (!operator) return setBlockCaret(e, { block: model.block, offset: target })
+        const range = findOperatorRange(model.textOffset, target, kind4)
+        if (!range) return abort()
+        const [startNode, startOffset] = blockPointToDom(model.block, range[0])
+        const [endNode, endOffset] = blockPointToDom(model.block, range[1])
+        if (!startNode || !endNode || !e.contains(startNode) || !e.contains(endNode))
+            return abort()
+        const selection = e.ownerDocument.getSelection()
+        selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+        return applyOperatorSelection(e, operator, () =>
+            setBlockCaret(e, { block: model.block, offset: model.textOffset }))
     }
     return applyToElem(e, input => {
         if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
         if (input.selectionStart === null) return false
         const caret = inputCaret(input)
         const target = move(input.value, caret, false)
-        if (target === null) return false
-        input.setSelectionRange(target, target)
-        return true
+        if (target === null) return abort()
+        if (!operator) {
+            input.setSelectionRange(target, target)
+            return true
+        }
+        const range = findOperatorRange(caret, target, kind4)
+        if (!range) return abort()
+        input.setSelectionRange(range[0], range[1])
+        return applyOperatorSelection(e, operator, () =>
+            input.setSelectionRange(caret, caret))
     })
 }
 
-/** Forget an armed character command: Escape or a non-character key. */
-export function vim_char_cancel(_e?: HTMLElement): boolean {
+/** Forget an armed character command: Escape or a non-character key.
+ * Cancels a pending operator too: d f Escape must leave neither the
+ * capture nor the operator armed. */
+export function vim_char_cancel(e?: HTMLElement): boolean {
     pendingCharKind = null
+    if (e) editorOperators.delete(e)
     return true
 }
 
@@ -1386,6 +1432,31 @@ const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
     around_big_word: visual_around_big_word,
 }
 
+/** Apply a pending operator whose motion has already selected its
+ * range: yank it and restore the caret, or delete it (keeping the
+ * change start for c). Consumes the operator on every path. */
+function applyOperatorSelection(
+    e: HTMLElement,
+    operator: "d" | "c" | "y",
+    restore: () => void,
+): "d" | "c" | YankResult | null {
+    if (operator === "y") {
+        const text = visual_yank(e)
+        restore()
+        editorOperators.delete(e)
+        return text === null ? null : { operator: "y", text, linewise: false }
+    }
+    const changePoint = operator === "c" && e.isContentEditable ? rangeStartPoint(e) : null
+    const deletion = visual_delete(e)
+    if (!deletion) {
+        editorOperators.delete(e)
+        return null
+    }
+    if (changePoint) keepChangeCaret(e, changePoint, deletion)
+    editorOperators.delete(e)
+    return operator
+}
+
 /** Apply the pending operator to a Vim motion or text object. */
 export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | YankResult | null {
     const operator = e && editorOperators.get(e)
@@ -1429,28 +1500,12 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
         editorOperators.delete(e)
         return null
     }
-    if (operator === "y") {
-        const text = visual_yank(e)
+    return applyOperatorSelection(e, operator, () => {
         if (selection && originalNode)
             selection.setBaseAndExtent(originalNode, originalOffset, originalNode, originalOffset)
         else if (originalPosition !== null)
             applyToElem(e, input => input.setSelectionRange(originalPosition, originalPosition))
-        if (text === null) {
-            editorOperators.delete(e)
-            return null
-        }
-        editorOperators.delete(e)
-        return { operator: "y", text, linewise: false }
-    }
-    const changePoint = operator === "c" && selection ? rangeStartPoint(e) : null
-    const deletion = visual_delete(e)
-    if (!deletion) {
-        editorOperators.delete(e)
-        return null
-    }
-    if (changePoint) keepChangeCaret(e, changePoint, deletion)
-    editorOperators.delete(e)
-    return operator
+    })
 }
 
 /** Use the focused editor's native undo history. */
