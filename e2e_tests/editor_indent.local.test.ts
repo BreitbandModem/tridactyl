@@ -57,10 +57,10 @@ afterEach(quitDrivers)
 
 async function openEditor(driver: Driver) {
     await setEditorConfig(driver, {
-        ">>": "text.editor_indent",
-        "<<": "text.editor_outdent",
+        ">>": "vim.indent",
+        "<<": "vim.outdent",
         v: "mode editorvisual",
-        V: "text.visual_line_start",
+        V: "vim.visual_line_start",
     })
     await openEditorPage(driver, pages.url("/"), "rich")
 }

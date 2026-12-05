@@ -27,8 +27,8 @@ async function open(driver: Driver, id: string) {
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
             await tri.config.set("imaps", "<Escape>", "mode input")
-            await tri.config.set("inputmaps", "I", "composite text.vim_motion line_first_nonblank ; mode insert")
-            await tri.config.set("inputmaps", "A", "composite text.vim_motion line_end ; mode insert")
+            await tri.config.set("inputmaps", "I", "composite vim.motion line_first_nonblank ; mode insert")
+            await tri.config.set("inputmaps", "A", "composite vim.motion line_end ; mode insert")
             await tri.config.set("inputmodeblockunmapped", "true")
         })()
     `)

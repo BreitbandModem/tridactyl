@@ -16,11 +16,14 @@ what is open at wrap-up (§11).
 
 | Piece | Size | Role |
 |---|---|---|
-| `src/lib/editor.ts` | 600 lines | The legacy readline command surface plus one re-export block for the Vim commands; no new Vim implementation lives here |
-| `src/lib/vim/` | 3,422 lines | The opt-in Vim layer: command modules (`search`, `find`, `indent`, `visual`, `operator`, `motion`, `edit`, `put`, `yank`, `history`, `commands`, `modes`) and its support modules (`caret`, `text`, `dom`) |
+| `src/lib/editor.ts` | 489 lines | The legacy `text.*` readline command surface only; no Vim implementation or re-export |
+| `src/lib/vim/` | 3,512 lines | The opt-in `vim.*` layer: command modules (`search`, `find`, `indent`, `visual`, `operator`, `motion`, `edit`, `put`, `yank`, `history`, `commands`, `modes`) and its support modules (`caret`, `text`, `dom`) |
+| `src/lib/vim/commands.ts` | 158 lines | The `vim.*` command surface and its mode/register/yank metadata |
 | `src/lib/vim/modes.ts` | 183 lines | Field-mode list, status-ring logic, key policy, default mode maps |
 | `src/lib/config.ts` | +17 lines | Imports the default maps from `vim/modes.ts` and declares the mode-map settings |
-| `src/content/editor.ts` | 76 lines | Command proxy: focus routing, unnamed register, command metadata lookup, mode transitions |
+| `src/content/editor.ts` | 31 lines | The legacy `text.*` router: focus routing and commandline-frame forwarding |
+| `src/content/vim.ts` | 76 lines | The `vim.*` router: page target, register, mode transitions, one-key capture, mode-exit cleanup |
+| `src/background/vim.ts` | 19 lines | Remote `vim.*` proxy over `editorfn_vim` |
 | `src/parsers/editormodes.ts` | 119 lines | Editor-mode parsers, one-key capture, mode-exit cleanup |
 | `contrib/vim-edit.rc` | 111 lines | Opt-in binds: input mode, editor modes, colourscheme, site tweaks |
 | `e2e_tests/*.local.test.ts` | 50 suites, 221 tests | The behavior net for all of the above |
@@ -520,6 +523,20 @@ Each step is independently shippable and leaves the local suite green.
    handing over to the character capture for `dfx`/`ctx`, and leaving
    `editorchar` clears the armed command. The hand-over and cleanup
    paths are pinned in `editormodes.test.ts` and `operator.test.ts`.
+23. **The Vim layer has its own command namespace and router: landed.**
+   The Vim commands moved from `text.*` to `vim.*` and dropped their
+   redundant `vim_`/`editor_` prefixes: `vim.motion`, `vim.find`,
+   `vim.search`, `vim.indent`, `vim.operator_start`, `vim.visual_*`,
+   and so on. `vim/commands.ts` is now the command surface and metadata;
+   `editor.ts` is the untouched legacy readline file with no re-export
+   block. `content/editor.ts` is a small text-only router, while the new
+   `content/vim.ts` always targets the page editor, owns the unnamed
+   register, applies metadata and mode-exit cleanup, and is reached
+   through `background/vim.ts` over the new `editorfn_vim` message. The
+   `vim.*` route is page-only, so `/`, `?`, `n`, `N`, `*` and `#`
+   execute from the commandline without the old `pageSearch` exception.
+   `contrib/vim-edit.rc`, the mode maps and all local e2e configs use
+   the new namespace; the `text.*` legacy commands are unchanged.
 
 ## 7. Risks and open questions
 
@@ -578,35 +595,40 @@ code alone:
 
 ### 8.2 What lives where
 
-The Vim layer is an opt-in library under `src/lib/vim/`. Rule for new
-work: **new Vim commands go in `vim/`; `editor.ts` only re-exports them,
-and core config/content files only reference the Vim layer.**
+The Vim layer is an opt-in library under `src/lib/vim/`, exposed as its
+own `vim.*` command namespace. Rule for new work: **new Vim commands go
+in `vim/` and are added to `vim/commands.ts`; `text.*` stays the legacy
+readline namespace, and core config/content files only reference the
+Vim layer.**
 
-- Core command surface: `src/lib/editor.ts` — the legacy readline
-  commands, byte-for-byte as before the Vim work, plus one re-export
-  block for every public Vim command. No Vim implementation lives
-  there. The generated metadata does not enumerate `text.*` (typedoc
-  cannot expand the proxy's mapped type), so the runtime proxy over
-  `editor.ts`'s exports is the contract and re-exports are safe.
-- Vim command layer: `vim/search.ts` (/, ?, n, N, *, #),
-  `vim/find.ts` (f/t/F/T/r, ; and ,, dfx/ctx), `vim/indent.ts`
-  (>>/<< and visual >/<), `vim/visual.ts` (visual motions, text
-  objects, delete/yank/change/deselect/put), `vim/operator.ts`
-  (pending d/c/y state, dispatch and the shared finish step),
-  `vim/motion.ts` (normal-mode hjkl, w/b and block-model motions),
-  `vim/edit.ts` (x, D, dd, cc), `vim/put.ts` (o/O, p/P and linewise
-  unit replacement), `vim/yank.ts` (Y and whole-line yanks),
-  `vim/history.ts` (native u/C-r), and `vim/modes.ts` (field-mode
-  list, status-ring display helpers, default mode maps).
+- Legacy text surface: `src/lib/editor.ts` — the readline commands,
+  byte-for-byte as before the Vim work. No Vim implementation or
+  re-export lives there.
+- Vim command surface: `vim/commands.ts` maps the short `vim.*` names
+  to the implementation functions and owns their mode/register/yank
+  metadata. `vim/search.ts` (/, ?, n, N, *, #), `vim/find.ts`
+  (f/t/F/T/r, ; and ,, dfx/ctx), `vim/indent.ts` (>>/<< and visual
+  >/<), `vim/visual.ts` (visual motions, text objects,
+  delete/yank/change/deselect/put), `vim/operator.ts` (pending d/c/y
+  state, dispatch and the shared finish step), `vim/motion.ts`
+  (normal-mode hjkl, w/b and block-model motions), `vim/edit.ts` (x,
+  D, dd, cc), `vim/put.ts` (o/O, p/P and linewise unit replacement),
+  `vim/yank.ts` (Y and whole-line yanks), `vim/history.ts` (native
+  u/C-r), and `vim/modes.ts` (field-mode list, status-ring display
+  helpers, key policy, default mode maps).
 - Vim support modules: `vim/caret.ts` (`inputCaret`,
   `inputSelectionEnds`), `vim/text.ts` (pure string functions), and
   `vim/dom.ts` (block model and page delegation).
+- Routing: `text.*` goes through `content/editor.ts`, which targets
+  the last-used input and forwards to the commandline frame when it
+  has focus. `vim.*` goes through `content/vim.ts` (page target
+  only) and the matching `background/vim.ts` proxy over
+  `editorfn_vim`; it owns the unnamed register and mode transitions.
 - Mode wiring: `config.ts` references the default maps from
-  `vim/modes.ts`; the command metadata table lives in
-  `vim/commands.ts` and the proxy only applies it; the editor-mode
-  parsers, one-key capture and mode-exit cleanup are in
-  `src/parsers/editormodes.ts`; `content/editor.ts` subscribes to mode
-  changes to clear transient state.
+  `vim/modes.ts`; the editor-mode parsers, one-key capture and
+  mode-exit cleanup are in `src/parsers/editormodes.ts`;
+  `content/vim.ts` subscribes to mode changes to clear transient
+  state.
 - User-facing binds: `contrib/vim-edit.rc` — motions, f/t/r, search,
   indent, operators, o/O, visual-mode entries, the colourscheme and
   site tweaks. Source it directly; the old `tridactylrc` shim was

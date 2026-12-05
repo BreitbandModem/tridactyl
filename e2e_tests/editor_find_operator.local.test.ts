@@ -27,12 +27,12 @@ afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, id = "rich") {
     await setEditorConfig(driver, {
-        d: "text.operator_start d",
-        c: "text.operator_start c",
-        y: "text.operator_start y",
-        x: "text.delete_under_caret",
-        p: "text.put_after",
-        P: "text.put_before",
+        d: "vim.operator_start d",
+        c: "vim.operator_start c",
+        y: "vim.operator_start y",
+        x: "vim.delete_under_caret",
+        p: "vim.put_after",
+        P: "vim.put_before",
     }, { inputmodeblockunmapped: "true" })
     await openEditorPage(driver, pages.url("/"), id)
 }

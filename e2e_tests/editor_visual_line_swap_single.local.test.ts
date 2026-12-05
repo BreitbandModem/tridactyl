@@ -17,7 +17,7 @@ test("o swaps the active edge even with only one visual line selected", async ()
         await driver.executeScript(`
             return (async () => {
                 await tri.config.set("imaps", "<F8>", "mode input")
-                await tri.config.set("inputmaps", "V", "text.visual_line_start")
+                await tri.config.set("inputmaps", "V", "vim.visual_line_start")
             })()
         `)
         await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)

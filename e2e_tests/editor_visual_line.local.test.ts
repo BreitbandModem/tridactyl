@@ -23,7 +23,7 @@ async function openEditor(driver: Driver, id: string) {
     await driver.executeScript(`
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "V", "composite text.visual_line_start ; mode editorvisualline")
+            await tri.config.set("inputmaps", "V", "composite vim.visual_line_start ; mode editorvisualline")
             await tri.config.set("inputmaps", "<Escape>", "composite unfocus | mode normal")
         })()
     `)

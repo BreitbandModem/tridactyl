@@ -24,9 +24,9 @@ async function openEditor(driver: Driver, id: string): Promise<string> {
         return (async () => {
             await tri.excmds.yank("baseline")
             await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "y", "text.operator_start y")
-            await tri.config.set("inputmaps", "Y", "text.yank_to_line_end")
-            await tri.config.set("inputmaps", "V", "text.visual_line_start")
+            await tri.config.set("inputmaps", "y", "vim.operator_start y")
+            await tri.config.set("inputmaps", "Y", "vim.yank_to_line_end")
+            await tri.config.set("inputmaps", "V", "vim.visual_line_start")
             await tri.config.set("inputmodeblockunmapped", "true")
         })()
     `)

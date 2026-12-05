@@ -22,12 +22,12 @@ afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, id: string, path = "/") {
     await setEditorConfig(driver, {
-        "/": "text.editor_search beta",
-        "?": "text.editor_search_backward beta",
-        n: "text.editor_search_next",
-        N: "text.editor_search_previous",
-        "*": "text.editor_search_word_forward",
-        "#": "text.editor_search_word_backward",
+        "/": "vim.search beta",
+        "?": "vim.search_backward beta",
+        n: "vim.search_next",
+        N: "vim.search_previous",
+        "*": "vim.search_word_forward",
+        "#": "vim.search_word_backward",
     })
     await openEditorPage(driver, pages.url(path), id)
 }
@@ -75,7 +75,7 @@ test("backward search wraps to the last match", async () => {
 
 test("a miss declines without moving the caret", async () => {
     const driver = await getDriver()
-    await setEditorConfig(driver, { "/": "text.editor_search zzz" })
+    await setEditorConfig(driver, { "/": "vim.search zzz" })
     await openEditorPage(driver, pages.url("/"), "rich")
     await place(driver, 0, 3)
     await driver.actions().sendKeys("/").perform()
@@ -134,7 +134,7 @@ test("backward search in a textarea wraps from the first match", async () => {
 test("the / prompt searches through the command line", async () => {
     const driver = await getDriver()
     await setEditorConfig(driver, {
-        "/": "composite fillcmdline text.editor_search",
+        "/": "composite fillcmdline vim.search",
     })
     await openEditorPage(driver, pages.url("/"), "rich")
     await place(driver, 0, 0)

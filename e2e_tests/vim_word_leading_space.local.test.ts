@@ -17,7 +17,7 @@ test("b leaves the caret alone when no preceding word exists", async () => {
         await driver.executeScript(`
             return (async () => {
                 await tri.config.set("imaps", "<F8>", "mode input")
-                await tri.config.set("inputmaps", "b", "text.vim_backward_word")
+                await tri.config.set("inputmaps", "b", "vim.backward_word")
             })()
         `)
         await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)

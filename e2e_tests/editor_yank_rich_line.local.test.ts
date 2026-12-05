@@ -24,8 +24,8 @@ async function openEditor(driver: Driver): Promise<string> {
         return (async () => {
             await tri.excmds.yank("baseline")
             await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "y", "text.operator_start y")
-            await tri.config.set("inputmaps", "Y", "text.yank_to_line_end")
+            await tri.config.set("inputmaps", "y", "vim.operator_start y")
+            await tri.config.set("inputmaps", "Y", "vim.yank_to_line_end")
         })()
     `)
     await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)

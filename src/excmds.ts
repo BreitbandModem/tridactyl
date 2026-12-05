@@ -140,6 +140,7 @@ import "@src/lib/number.clamp"
 import * as CTSELF from "@src/.excmds_content.generated"
 import { CmdlineCmds as CtCmdlineCmds } from "@src/background/commandline_cmds"
 import { EditorCmds as CtEditorCmds } from "@src/background/editor"
+import { VimCmds as CtVimCmds } from "@src/background/vim"
 import * as DOM from "@src/lib/dom"
 import * as CommandLineContent from "@src/content/commandline_content"
 import * as scrolling from "@src/content/scrolling"
@@ -155,6 +156,7 @@ ALL_EXCMDS = {
     "": CTSELF,
     ex: CtCmdlineCmds,
     text: CtEditorCmds,
+    vim: CtVimCmds,
 }
 // }
 
@@ -176,6 +178,7 @@ import "@src/lib/number.mod"
 import * as BGSELF from "@src/.excmds_background.generated"
 import { CmdlineCmds as BgCmdlineCmds } from "@src/background/commandline_cmds"
 import { EditorCmds as BgEditorCmds } from "@src/background/editor"
+import { VimCmds as BgVimCmds } from "@src/background/vim"
 import { EditorCmds } from "@src/background/editor"
 import { firefoxVersionAtLeast } from "@src/lib/webext"
 import { parse_bind_args, modeMaps } from "@src/lib/binding"
@@ -191,6 +194,7 @@ ALL_EXCMDS = {
     "": BGSELF,
     ex: BgCmdlineCmds,
     text: BgEditorCmds,
+    vim: BgVimCmds,
 }
 /** @hidden */
 // }

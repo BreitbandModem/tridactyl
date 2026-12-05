@@ -22,8 +22,8 @@ async function openEditor(driver: Driver, id: string) {
     await driver.executeScript(`
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "d", "text.operator_start d")
-            await tri.config.set("inputmaps", "c", "text.operator_start c")
+            await tri.config.set("inputmaps", "d", "vim.operator_start d")
+            await tri.config.set("inputmaps", "c", "vim.operator_start c")
             await tri.config.set("inputmaps", "i", "mode insert")
             await tri.config.set("inputmodeblockunmapped", "true")
         })()

@@ -27,14 +27,14 @@ afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, id: string) {
     await setEditorConfig(driver, {
-        f: "text.vim_find",
-        t: "text.vim_till",
-        F: "text.vim_find_backward",
-        T: "text.vim_till_backward",
-        ";": "text.vim_find_repeat",
-        ",": "text.vim_find_repeat_reverse",
-        r: "text.vim_replace",
-        h: "text.vim_backward_char",
+        f: "vim.find",
+        t: "vim.till",
+        F: "vim.find_backward",
+        T: "vim.till_backward",
+        ";": "vim.find_repeat",
+        ",": "vim.find_repeat_reverse",
+        r: "vim.replace",
+        h: "vim.backward_char",
     }, { inputmodeblockunmapped: "true" })
     await openEditorPage(driver, pages.url("/"), id)
 }

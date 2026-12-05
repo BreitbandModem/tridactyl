@@ -70,7 +70,7 @@ export function operator(keys: MinimalKey[]): ParserResponse {
     }
 }
 
-/** The text.* command waiting for a captured character (f/t/F/T/r). */
+/** The vim.* command waiting for a captured character (f/t/F/T/r). */
 let pendingCharCommand = ""
 
 /** Arm the one-character capture from the editor command proxy. The
