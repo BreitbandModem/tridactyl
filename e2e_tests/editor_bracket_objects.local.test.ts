@@ -7,8 +7,10 @@ import { getDriver, quitDrivers } from "./utils"
 jest.setTimeout(35000)
 
 // ib and ab select inside or around the nearest pair of (), {} or [],
-// nested by type - Vim's block object. They work as operator motions
-// (dib, cib) and as visual selections (vib, vab).
+// nested by type - a deliberate superset of Vim, whose ib/ab are
+// aliases for i(/a( only and whose braces are the separate iB/aB.
+// They work as operator motions (dib, cib) and as visual selections
+// (vib, vab).
 
 const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html")

@@ -438,6 +438,7 @@ function addStatusIndicator() {
             ![
                 "input",
                 "ignore",
+                "editorchar",
                 "editorvisual",
                 "editorvisualline",
                 "editoroperator",
@@ -497,6 +498,7 @@ function addStatusIndicator() {
             [
                 "input",
                 "insert",
+                "editorchar",
                 "editorvisual",
                 "editorvisualline",
                 "editoroperator",

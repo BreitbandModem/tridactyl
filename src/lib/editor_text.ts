@@ -46,6 +46,30 @@ export function lineBounds(text: string, caret: number): [number, number] {
     return [start, newline < 0 ? text.length : newline]
 }
 
+/** The start of the next occurrence of a query, wrapping around like
+ * Vim's wrapscan. Forward searches at or after `from`; backward
+ * searches for the last occurrence that ends at or before `from`, so
+ * the match the caret is inside or starts on is skipped. A backward
+ * search from before the first possible end - `from` under a query's
+ * length - has nothing behind it and wraps straight to the text's last
+ * match instead of re-finding the one at 0. Misses return null. */
+export function searchWrapIndex(
+    text: string,
+    query: string,
+    from: number,
+    backward: boolean,
+): number | null {
+    if (!query) return null
+    const found = backward
+        ? from >= query.length
+            ? text.lastIndexOf(query, from - query.length)
+            : -1
+        : text.indexOf(query, from)
+    const index = found >= 0 ? found
+        : backward ? text.lastIndexOf(query) : text.indexOf(query)
+    return index >= 0 ? index : null
+}
+
 /** Line end without editor-managed zero-width placeholders. */
 export function visibleLineEnd(text: string, caret: number): number {
     let end = lineBounds(text, caret)[1]
@@ -56,7 +80,9 @@ export function visibleLineEnd(text: string, caret: number): number {
 /** Vim f/t/F/T: the next or previous occurrence of a character on the
  * caret's logical line. t/T stop one short of it. A repeat (; or ,)
  * must move past the occurrence a t/T already sits next to, so its
- * search starts one further out. Misses return null. */
+ * search starts one further out. Misses - including F/T from before
+ * the line's first character, with nothing at all behind the caret -
+ * return null. */
 export function vimFindTarget(
     text: string,
     caret: number,
@@ -72,7 +98,10 @@ export function vimFindTarget(
         // t on an occurrence right after the caret stays put, as in Vim.
         return kind === "f" ? index : Math.max(caret, index - 1)
     }
+    // A negative search position would make lastIndexOf clamp to 0 and
+    // "find" the character under the caret itself.
     const search = caret - (repeat && kind === "T" ? 2 : 1)
+    if (search < 0) return null
     const index = text.lastIndexOf(char, search)
     if (index < lineStart || index < 0) return null
     // T on an occurrence right before the caret stays put.
@@ -335,9 +364,11 @@ export function parenPair(text: string, caret: number): TextPair | null {
 
 const bracketClosers: Record<string, string> = { ")": "(", "}": "{", "]": "[" }
 
-/** Vim's block object: pairs of (), {} or [], nested by type. A closer
- * that does not match the innermost opener pops it without pairing,
- * so malformed text pairs only what really matches. */
+/** The block object: the nearest pair of (), {} or [], nested by
+ * type - a deliberate superset of Vim, whose ib/ab are aliases for
+ * i(/a( only and whose braces are the separate iB/aB. A closer that
+ * does not match the innermost opener pops it without pairing, so
+ * malformed text pairs only what really matches. */
 export function bracketPair(text: string, caret: number): TextPair | null {
     const pairs: TextPair[] = []
     const openings: Array<{ char: string, index: number }> = []
