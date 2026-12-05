@@ -17,3 +17,4 @@ tags
 .build_cache/
 yarn-error.log
 *.orig
+scripts/install-matthias.sh
