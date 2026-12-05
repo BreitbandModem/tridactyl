@@ -12,7 +12,7 @@ jest.setTimeout(35000)
 
 const pages = new EditorPages({
     "/": `<!doctype html>
-        <div contenteditable="true" id="rich"><p>plain paragraph</p><ul id="list"><li id="one">alpha</li><li id="two">beta</li></ul></div>
+        <div contenteditable="true" id="rich"><p>plain paragraph</p><ul id="list"><li id="one">alpha</li><li id="two">beta</li></ul><ul id="multi"><li id="m1"><p>one</p></li><li id="m2"><p>two</p></li><li id="m3"><p>three</p></li></ul></div>
         <textarea id="plain"></textarea>
         <script>
             window.tabCount = 0
@@ -59,14 +59,18 @@ async function openEditor(driver: Driver) {
     await setEditorConfig(driver, {
         ">>": "text.editor_indent",
         "<<": "text.editor_outdent",
+        v: "mode editorvisual",
         V: "text.visual_line_start",
     })
     await openEditorPage(driver, pages.url("/"), "rich")
 }
 
 const place = (driver: Driver, id: string, offset: number) => driver.executeScript(`
-    const text = document.getElementById(${JSON.stringify(id)}).firstChild
-    document.getSelection().setBaseAndExtent(text, ${offset}, text, ${offset})
+    const element = document.getElementById(${JSON.stringify(id)})
+    const node = element.firstChild && element.firstChild.nodeType === 3
+        ? element.firstChild
+        : element.querySelector("p").firstChild
+    document.getSelection().setBaseAndExtent(node, ${offset}, node, ${offset})
     return true
 `)
 
@@ -76,6 +80,15 @@ const nesting = (driver: Driver) => driver.executeScript<[string, number]>(`
         window.tabCount,
     ]
 `)
+
+const multi = (driver: Driver) => driver.executeScript<[string, number]>(`
+    return [
+        document.getElementById("multi").innerHTML,
+        window.tabCount,
+    ]
+`)
+
+const resetTabs = (driver: Driver) => driver.executeScript("window.tabCount = 0")
 
 test(">> nests the list item under the caret through the page's Tab", async () => {
     const driver = await getDriver()
@@ -131,7 +144,7 @@ test("visual line > indents the first selected line", async () => {
     expect(await nesting(driver)).toEqual(['<li id="one">alpha<ul><li id="two">beta</li></ul></li>', 1])
 })
 
-test("visual line > takes the topmost selected line, not the anchor", async () => {
+test("visual line > indents every selected line, not just the anchor", async () => {
     const driver = await getDriver()
     await openEditor(driver)
     await place(driver, "two", 1)
@@ -141,10 +154,87 @@ test("visual line > takes the topmost selected line, not the anchor", async () =
     await driver.sleep(120)
     await driver.actions().sendKeys(">").perform()
     await driver.sleep(300)
-    // The selection reaches from the anchor on "two" up to "one": the
-    // page's Tab goes to the topmost line, the item with nothing
-    // before it, and the anchor line stays where it is.
-    expect(await nesting(driver)).toEqual(['<li id="one">alpha</li><li id="two">beta</li>', 1])
+    // The selection reaches from the anchor on "two" up to "one": both
+    // lines are indented bottom-up, so "two" nests under "one" and
+    // "one", the first item, declines. The page counts the Tab it was
+    // offered for both lines, including the declined one.
+    expect(await nesting(driver)).toEqual(['<li id="one">alpha<ul><li id="two">beta</li></ul></li>', 2])
+})
+
+test("visual line > indents every line of a linewise selection", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await place(driver, "m1", 1)
+    await driver.actions().sendKeys("V").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys("j").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys(">").perform()
+    await driver.sleep(300)
+    // Bottom-up: m2 nests under m1 first; m1, having no previous
+    // sibling, then declines.
+    expect(await multi(driver)).toEqual([
+        '<li id="m1"><p>one</p><ul><li id="m2"><p>two</p></li></ul></li><li id="m3"><p>three</p></li>',
+        2,
+    ])
+})
+
+test("visual line > indents three selected lines bottom-up", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await place(driver, "m1", 1)
+    await driver.actions().sendKeys("V").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys("j", "j").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys(">").perform()
+    await driver.sleep(400)
+    expect(await multi(driver)).toEqual([
+        '<li id="m1"><p>one</p><ul><li id="m2"><p>two</p><ul><li id="m3"><p>three</p></li></ul></li></ul></li>',
+        3,
+    ])
+})
+
+test("visual line < outdents every selected line top-down", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await place(driver, "m1", 1)
+    await driver.actions().sendKeys("V").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys("j", "j").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys(">").perform()
+    await driver.sleep(400)
+    // The caret returned to the first line, so select all three again.
+    await resetTabs(driver)
+    await driver.actions().sendKeys("V").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys("j", "j").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys("<").perform()
+    await driver.sleep(400)
+    // Top-down: m1 is already top-level and declines; m2 lifts out and
+    // takes m3 with it; m3 then lifts out of m2, leaving three siblings.
+    expect(await multi(driver)).toEqual([
+        '<li id="m1"><p>one</p></li><li id="m2"><p>two</p></li><li id="m3"><p>three</p></li>',
+        3,
+    ])
+})
+
+test("visual > indents every line of a character selection", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await place(driver, "m1", 1)
+    await driver.actions().sendKeys("v").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys("j").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys(">").perform()
+    await driver.sleep(300)
+    expect(await multi(driver)).toEqual([
+        '<li id="m1"><p>one</p><ul><li id="m2"><p>two</p></li></ul></li><li id="m3"><p>three</p></li>',
+        2,
+    ])
 })
 
 test(">> declines in a textarea", async () => {
