@@ -92,6 +92,31 @@ test("c followed by an unsupported key aborts back to input mode", async () => {
         .toEqual(["alpha", "two words"])
 })
 
+test("a navigation key cancels the pending operator without editing", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await driver.executeScript(`
+        const text = document.querySelector("#rich p").firstChild
+        document.getSelection().setBaseAndExtent(text, 2, text, 2)
+        return true
+    `)
+    await driver.actions().sendKeys("d").perform()
+    await driver.sleep(60)
+    // ArrowDown is not an operator motion and must not type either; it
+    // cancels the operator and then reaches the page normally.
+    await driver.actions().sendKeys(Key.ARROW_DOWN).perform()
+    await driver.sleep(120)
+    await driver.executeScript(`
+        const text = document.querySelector("#rich p").firstChild
+        document.getSelection().setBaseAndExtent(text, 2, text, 2)
+        return true
+    `)
+    await driver.actions().sendKeys("h").perform()
+    await driver.sleep(120)
+    expect(await caret(driver)).toEqual(["alpha", 1])
+    expect(await driver.executeScript<string>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent).join()')).toBe("alpha,two words")
+})
+
 test("a multi-key operator prefix still completes its motion", async () => {
     const driver = await getDriver()
     await openEditor(driver)

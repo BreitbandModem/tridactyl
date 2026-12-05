@@ -1,7 +1,9 @@
 /** Editor-Vim mode knowledge: which modes are field modes, how the
- * status ring chooses its colour, and the default mode maps. Keeping
- * these here leaves the core config and content modules with only a
- * reference to the Vim layer. */
+ * status ring chooses its colour, the default mode maps, and which keys
+ * the editor modes consume. Keeping these here leaves the core config
+ * and content modules with only a reference to the Vim layer. */
+
+import type { MinimalKey } from "@src/lib/keyseq"
 
 /** Modes that edit a focused field with Vim keys. All of them are
  * text-editable states, so display code must not report them as plain
@@ -16,6 +18,35 @@ export const editorFieldModes = [
 
 export const isEditorFieldMode = (mode: string): boolean =>
     (editorFieldModes as readonly string[]).includes(mode)
+
+/** The command that leaves operator-pending mode and clears its state. */
+export const editorOperatorCancelCommand = "text.operator_cancel"
+
+const editorModifierKeys = new Set([
+    "Control",
+    "Meta",
+    "Alt",
+    "Shift",
+    "AltGraph",
+    "OS",
+])
+
+/** A keydown that is a real key rather than a keyup or a bare modifier.
+ * Bare modifiers must not abort a pending operator: Shift is pressed
+ * before uppercase motions such as E or $. */
+export function isEditorKeyDown(key: MinimalKey): boolean {
+    return !key.keyup && !editorModifierKeys.has(key.key)
+}
+
+/** A key that would edit text if it reached the page. The Vim modes
+ * swallow these when they are unmapped, so they cannot type or delete
+ * behind the mode's back. */
+export function isEditorBlockableKey(key: MinimalKey): boolean {
+    return isEditorKeyDown(key) &&
+        !key.ctrlKey && !key.altKey && !key.metaKey &&
+        (key.isPrintable() ||
+            ["Backspace", "Delete", "Enter"].includes(key.key))
+}
 
 /** The mode the status indicator should show for the current focus:
  * a field editor that is not a Vim mode still reads as insert, and an

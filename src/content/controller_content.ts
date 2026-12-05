@@ -16,6 +16,7 @@ import {
 import * as hinting from "@src/content/hinting"
 import * as gobblemode from "@src/parsers/gobblemode"
 import * as editorcharmode from "@src/parsers/editorcharmode"
+import * as editormodes from "@src/parsers/editormodes"
 import * as generic from "@src/parsers/genericmode"
 import * as nmode from "@src/parsers/nmode"
 import * as Messaging from "@src/lib/messaging"
@@ -170,14 +171,14 @@ function* ParserController() {
     } = {
         normal: keys => generic.parser("nmaps", keys, isCountAware()),
         insert: keys => generic.parser("imaps", keys, isCountAware()),
-        input: keys => generic.parser("inputmaps", keys, isCountAware()),
+        input: keys => editormodes.input(keys, isCountAware()),
         ignore: keys => generic.parser("ignoremaps", keys, isCountAware()),
         hint: hinting.parser,
         gobble: gobblemode.parser,
         visual: keys => generic.parser("vmaps", keys, isCountAware()),
-        editorvisual: keys => generic.parser("editorvisualmaps", keys, false),
-        editorvisualline: keys => generic.parser("editorvisuallinemaps", keys, false),
-        editoroperator: keys => generic.parser("editoroperatormaps", keys, false),
+        editorvisual: keys => editormodes.visual("editorvisualmaps", keys),
+        editorvisualline: keys => editormodes.visual("editorvisuallinemaps", keys),
+        editoroperator: editormodes.operator,
         editorchar: keys => editorcharmode.parser(keys),
         nmode: nmode.parser,
     }
@@ -268,35 +269,8 @@ function* ParserController() {
                     response,
                 )
 
-                if (!(keyevent instanceof MinimalKey)) {
-                    const blockUnmapped =
-                        !response.isMatch &&
-                        (contentState.mode === "editorvisual" ||
-                            contentState.mode === "editorvisualline" ||
-                            contentState.mode === "editoroperator" ||
-                            (contentState.mode === "input" &&
-                                config.get("inputmodeblockunmapped") === "true")) &&
-                        textEditable &&
-                        keyevent.type === "keydown" &&
-                        !keyevent.ctrlKey &&
-                        !keyevent.altKey &&
-                        !keyevent.metaKey &&
-                        ([...keyevent.key].length === 1 ||
-                            ["Backspace", "Delete", "Enter"].includes(keyevent.key))
-                    if (response.isMatch || blockUnmapped) canceller.push(keyevent)
-                    // A key that neither matches nor can extend a pending
-                    // editor operator cancels it, as Vim cancels an
-                    // operator fed an invalid key: operator-pending has no
-                    // visible state, so a dead end must not strand the user
-                    // in a mode that blocks every key. Prefix keys (g, i,
-                    // a...) keep their buffer and never reach this.
-                    if (blockUnmapped &&
-                        contentState.mode === "editoroperator" &&
-                        response.keys.length === 0) {
-                        exstr = "text.operator_cancel"
-                        break
-                    }
-                }
+                if (!(keyevent instanceof MinimalKey) && response.isMatch)
+                    canceller.push(keyevent)
 
                 if (response.exstr) {
                     exstr = response.exstr
