@@ -85,6 +85,7 @@ export const vimCommands = {
     visual_line_start: visual.visual_line_start,
     visual_line_next: visual.visual_line_next,
     visual_line_previous: visual.visual_line_previous,
+    visual_line_motion: visual.visual_line_motion,
     visual_line_swap_ends: visual.visual_line_swap_ends,
     visual_forward_word: visual.visual_forward_word,
     visual_backward_word: visual.visual_backward_word,

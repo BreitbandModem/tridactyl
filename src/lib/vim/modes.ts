@@ -128,6 +128,8 @@ export const editorVisualLineMaps: Record<string, string> = {
         "<C-[>": "composite vim.visual_line_deselect ; mode input",
         j: "vim.visual_line_next",
         k: "vim.visual_line_previous",
+        gg: "vim.visual_line_motion document_start",
+        G: "vim.visual_line_motion document_end",
         o: "vim.visual_line_swap_ends",
         d: "vim.visual_delete",
         x: "vim.visual_delete",
