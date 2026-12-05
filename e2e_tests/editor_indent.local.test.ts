@@ -142,6 +142,22 @@ test("visual line > indents the first selected line", async () => {
     expect(await nesting(driver)).toEqual(['<li id="one">alpha<ul><li id="two">beta</li></ul></li>', 1])
 })
 
+test("visual line > takes the topmost selected line, not the anchor", async () => {
+    const driver = await getDriver()
+    await openEditor(driver)
+    await place(driver, "two", 1)
+    await driver.actions().sendKeys("V").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys("k").perform()
+    await driver.sleep(120)
+    await driver.actions().sendKeys(">").perform()
+    await driver.sleep(300)
+    // The selection reaches from the anchor on "two" up to "one": the
+    // page's Tab goes to the topmost line, the item with nothing
+    // before it, and the anchor line stays where it is.
+    expect(await nesting(driver)).toEqual(['<li id="one">alpha</li><li id="two">beta</li>', 1])
+})
+
 test(">> declines in a textarea", async () => {
     const driver = await getDriver()
     await openEditor(driver)
