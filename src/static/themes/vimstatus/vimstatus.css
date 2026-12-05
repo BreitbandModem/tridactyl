@@ -4,6 +4,34 @@
     --tridactyl-status-border: 1px solid #0006;
 }
 
+/* Mode-coloured ring on the focused editor. */
+html[data-tridactyl-field-mode="input"] {
+    --tridactyl-field-mode-color: #1e66f5;
+}
+
+html[data-tridactyl-field-mode="insert"] {
+    --tridactyl-field-mode-color: #40a02b;
+}
+
+html[data-tridactyl-field-mode="editorvisual"],
+html[data-tridactyl-field-mode="editorvisualline"] {
+    --tridactyl-field-mode-color: #8839ef;
+}
+
+html[data-tridactyl-field-mode="editoroperator"] {
+    --tridactyl-field-mode-color: #df8e1d;
+}
+
+html[data-tridactyl-field-mode]
+    :is(
+        input,
+        textarea,
+        [contenteditable]:not([contenteditable="false"])
+    ):focus {
+    box-shadow: inset 0 0 0 2px var(--tridactyl-field-mode-color) !important;
+    caret-color: var(--tridactyl-field-mode-color) !important;
+}
+
 /* Hide the raw mode name; the labels below are shown per mode class. */
 .TridactylStatusIndicator > select {
     display: none !important;
