@@ -321,7 +321,6 @@ export class default_config {
         $: "scrollto 100 x",
         // "0": "scrollto 0 x", // will get interpreted as a count
         "^": "scrollto 0 x",
-        _: "scrollto 0 x",
         H: "back",
         L: "forward",
         "<C-o>": "jumpprev",
