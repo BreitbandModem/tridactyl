@@ -58,12 +58,48 @@
     display: none !important;
 }
 
+.TridactylKeyOverlay {
+    position: fixed !important;
+    bottom: 2% !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    background: var(--tridactyl-status-bg, rgba(0, 0, 0, 0.8)) !important;
+    color: var(--tridactyl-status-fg, white) !important;
+    border: var(--tridactyl-status-border, 1px solid lightgray) !important;
+    border-radius: var(--tridactyl-status-border-radius, 2px) !important;
+    font-family: var(--tridactyl-status-font-family, monospace) !important;
+    font-size: calc(var(--tridactyl-status-font-size, 13px) * 2) !important;
+    font-weight: bold !important;
+    line-height: initial !important;
+    letter-spacing: 0.05em !important;
+    padding: 0.4ex 1.2ex !important;
+    max-width: 90vw !important;
+    overflow: hidden !important;
+    white-space: nowrap !important;
+    text-overflow: ellipsis !important;
+    opacity: 1 !important;
+    pointer-events: none !important;
+    -webkit-user-select: none !important;
+    -moz-user-select: none !important;
+    user-select: none !important;
+    z-index: 2147483646 !important; /* one less than the command line */
+    transition: opacity 0.3s ease !important;
+}
+
+.TridactylKeyOverlay.TridactylKeyOverlayHidden {
+    opacity: 0 !important;
+}
+
 .TridactylEditing {
     background: var(--tridactyl-externaledit-bg);
 }
 
 @media print {
     span.TridactylStatusIndicator {
+        display: none !important;
+    }
+
+    .TridactylKeyOverlay {
         display: none !important;
     }
 

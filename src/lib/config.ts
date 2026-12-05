@@ -1501,6 +1501,14 @@ export class default_config {
     /** Show the Ex command that `:repeat` would execute. */
     modeindicatorshowlastex: "true" | "false" = "false"
 
+    /**
+     * Show keys that are mapped to Tridactyl actions in an overlay banner.
+     *
+     * Useful for recording demos. Key sequences are shown as they are typed
+     * and fade out two seconds after the last mapped key.
+     */
+    keypressoverlay: "true" | "false" = "false"
+
     /** Names of Ex commands that do not replace the command executed by `:repeat`. */
     repeatblacklist: string[] = []
 
