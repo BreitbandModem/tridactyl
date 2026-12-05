@@ -6,17 +6,27 @@ POC reuses from existing Tridactyl editor code and whether that is still the rig
 base, duplication, and a proposed target architecture with a stepwise migration
 plan guarded by the local e2e suites.
 
+Sections 1–7 are the original review and its landed-step log (kept for
+history). **A future agent should start at §8** — the handover:
+workflow and file map (§8), distilled design principles (§9),
+hard-won facts about pages, Firefox and the test rig (§10), and
+what is open at wrap-up (§11).
+
 ## 1. Inventory: what exists today
 
 | Piece | Size | Role |
 |---|---|---|
-| `src/lib/editor.ts` | ~1,660 lines added | All Vim commands, motions, text objects, visual modes, operators, yank/put, open lines, undo/redo, rich-text block model |
-| `src/lib/editor_utils.ts` | +16 lines | Placeholder-skip in `blockBoundary` helpers (well: `getContentEditableValues`/`setContentEditableValues` live here unchanged) |
-| `src/lib/config.ts` | +85 lines | Default maps for the three editor modes |
-| `src/content/editor.ts` | +42 lines | Command proxy: focus routing, unnamed register, mode transitions |
-| `src/content/controller_content.ts` | +34 lines | Three new mode parsers, key blocking for editor modes |
-| `tridactylrc` | 72 lines | Input-mode bindings, Jira-specific tweaks, documented limitations |
-| `e2e_tests/*.local.test.ts` | 44 files, 116 tests | The behavior net for all of the above |
+| `src/lib/editor.ts` | 2,251 lines | The command surface: legacy readline commands + all Vim commands, visual modes, operators, yank/put, open lines, undo/redo, search, f/t/r |
+| `src/lib/editor_text.ts` | 447 lines | Layer C: pure string functions (motions, pairs, word classes) — no DOM, unit-testable |
+| `src/lib/editor_dom.ts` | 548 lines | Layers A/B: block model (`buildBlockText`, `caretPoint`, `blockCaret`), `dispatchSyntheticKey`, page-first `deleteRichSelection` |
+| `src/lib/config.ts` | ~100 lines added | Default maps for the editor modes (`editorvisualmaps`, `editorvisuallinemaps`, `editoroperatormaps`) |
+| `src/content/editor.ts` | 131 lines | Command proxy: focus routing, unnamed register, mode transitions as data |
+| `src/parsers/editorcharmode.ts` | 55 lines | The one-key capture mode for f/t/F/T/r |
+| `tridactylrc` | 110 lines | Input-mode bindings + site-specific tweaks (the only place site knowledge belongs) |
+| `e2e_tests/*.local.test.ts` | 52 files, 196 tests | The behavior net for all of the above |
+
+The original review measured `editor.ts` at ~1,660 lines before the module
+split (§6.4) — sizes above are current.
 
 ## 2. Performance: measurements and root cause
 
@@ -368,11 +378,292 @@ Each step is independently shippable and leaves the local suite green.
   but three existing assertions encode collapse behavior
   (`vim_word_leading_space`, one case in `vim_new_motions`) and would change
   with it. Decision needed: raw (recommended) or replicate collapse per-block.
+  **Resolved: raw, landed with step 1.**
 - **`%` bracket matching across blocks.** Currently scans the whole rendered
   text; in the block-local model it becomes "scan block, else walk neighbor
   blocks' text lazily". Rare command; a slow path is acceptable.
+  **Resolved: whole-editor raw text via `editorTextModel`, step 3 — one
+  TreeWalker per block, no selection renders.**
 - **Soft wrap vs logical lines.** The current model is logical (`\n`/`<br>`),
   block-local keeps that unchanged — no risk, just confirming intent.
 - **Jira validation.** The perf fix also removes most selection churn, which
   the residual `dd` flakiness was tied to; step 1 may make step 5 unnecessary.
   Re-validate `dd`/`D`/`Y` in Jira after step 1 lands.
+  **Resolved: the flakiness needed both — step 5's page-first deletion and,
+  later, step 11's re-anchored-caret recovery.**
+
+## 8. Handover: how to pick this up
+
+Written at the wrap-up (commit `592f0e63`, branch `feature/vim-edit`) so a
+future agent can continue without re-deriving the workflow.
+
+### 8.1 The validation loop
+
+Every change follows the same loop; nothing here is validated by reading
+code alone:
+
+1. `node_modules/.bin/tsc --project tsconfig.json --noEmit` and
+   `eslint --rule 'guarded-keyboard-listeners: off' --rule
+   'unsupported-apis-chrome: off' --rule 'unsupported-apis-firefox: off'
+   src/lib/editor*.ts` (the repo's lint rules flag patterns the content
+   scripts use on purpose).
+2. `npm exec --yes --package yarn@1.22.22 -- yarn run rebuild && \
+   node_modules/.bin/web-ext build --source-dir ./build --overwrite-dest` →
+   `web-ext-artifacts/tridactyl-1.25.1.zip`.
+3. Local e2e in batches — each test is a full Firefox round trip (~3 s),
+   so run batches with `--runInBand` and a generous timeout:
+   `node_modules/.bin/jest --silent --runInBand --runTestsByPath <files>`.
+   The full editor sweep is ~52 files / ~196 tests; run it in the four
+   batches used during wrap-up rather than one monolith.
+4. Real-PM sandbox for anything a page's editor model could see
+   (§8.3).
+5. User reloads the add-on in their browser and reports from real Jira
+   and Slack; the rc changes need `:source
+   /home/matthias/git/tridactyl/tridactylrc`.
+
+One test is frozen on purpose: `editor_open_lines.local.test.ts` expects
+`<p>NEW</p>` where Firefox actually produces `<div>NEW</div>`. Run that
+suite with `-t 'o opens|O opens|o creates|O places|declines nested'`.
+
+### 8.2 What lives where
+
+- Motions/operators/text objects/search/put/indent: `src/lib/editor.ts`
+  (the command surface, `text.*` excmds). Pure string logic: everything in
+  `editor_text.ts`. Block model and page delegation: `editor_dom.ts`.
+- Mode wiring: default maps in `src/lib/config.ts`; the proxy's
+  transition tables in `src/content/editor.ts`; the mode parsers and
+  dead-end operator cancellation in `src/content/controller_content.ts`;
+  the one-key capture in `src/parsers/editorcharmode.ts`.
+- User-facing binds: `tridactylrc` — motions, f/t/r, search, indent,
+  operators, o/O, visual-mode entries. Compiled defaults carry the visual
+  and operator mode internals, so the rc only decides what *input mode*
+  exposes.
+- `src/lib/editor_dom.ts`'s `caretPoint` is the single place the caret
+  enters the block model; `deleteRichSelection` is the single place a
+  rich deletion is delegated. New commands should route through both
+  rather than reimplementing.
+
+### 8.3 The real-ProseMirror sandbox
+
+`/tmp/opencode/pm-sandbox/` (scratch, not in the repo — recreate from this
+recipe if missing): a hand-bundled ProseMirror editor that mirrors the
+Jira repro documents, served to headless Firefox with the built add-on
+installed.
+
+- `entry.js` builds the schema/doc/keymap **plus a Jira-style input
+  rule** (prosemirror-inputrules): typing `` `text` `` converts to a
+  code mark, both backticks gone, caret after the mark — the exact
+  behavior that surfaced the re-anchored-caret and change-caret bugs.
+- Rebuild the bundle with
+  `./node_modules/.bin/esbuild entry.js --bundle --format=iife --outfile=pm-test.js`.
+- Probe pattern (see `probe-code-convert.js`, `probe-backtick-code.js`):
+  `installAddon(newest web-ext-artifacts zip)`, wait for the second tab
+  (the add-on's newtab — this is where `window.tri` exists), set config
+  there, `driver.get(fixture)`, then wait for a **page marker**
+  (`window.view`), never for `window.tri` (§10, fact 8).
+- The probes live outside the repo; the repo's own guard is the e2e
+  suite, and the sandbox is for questions the fixtures can't answer
+  ("does PM's model accept this?").
+
+## 9. Design principles, distilled
+
+The step log (§6) records *what* landed; this records *why*, so future
+changes stay coherent.
+
+1. **Page-first, consume-or-fallback — once, generically.** Any edit
+   that changes document *structure* goes: apply the range → yield one
+   page turn → synthetic key (Backspace/Enter/Tab) → if the page
+   `preventDefault`s, it owns the edit through its model; otherwise
+   restore the range and `execCommand`. No app-specific branches exist
+   in the code and none should: the only site-specific things live in
+   the rc (`bindurl` for Jira's Ctrl+Y redo, the Slack hint-mode binds).
+2. **Vim semantics are ours to enforce, compare-then-write.** Where Vim
+   defines a caret position and a page can differ, we enforce it *after*
+   the page's edit, by comparing the block-model caret with the
+   Vim-defined point and writing only on mismatch — ProseMirror/Jira,
+   which already comply, never see an extra selection write (this is
+   what keeps the Slack fix from being a "workaround"). Landed for `c`;
+   the same pattern extends to any other reported misplacement.
+3. **Block-local raw text for everything block-scoped; whole-editor raw
+   text only for genuinely cross-block semantics.** Raw means no
+   whitespace collapse, `<br>` is `\n`, one trailing `<br>` and
+   placeholder ZWSP are invisible. Quote/paren objects, `%` and search
+   use `editorTextModel` (block texts joined by newlines); everything
+   else must not — that boundary is what keeps commands O(block).
+4. **Text-level selection endpoints, always.** Element-level endpoints
+   make Firefox strip neighboring whitespace and ProseMirror map
+   boundaries asymmetrically onto a span's outside. Every selection
+   helper (`selectCodeSpan`, `visualTextObject` ranges, delete ranges)
+   resolves into text nodes.
+5. **Modes exit on attempt, enter on success; failures consume state.**
+   A mode that blocks unmapped keys must never outlive the key meant to
+   finish it, or the user is stranded: exits fire when the finishing
+   command runs, succeeded or not; a failed `operator_apply` consumes
+   the pending operator; a key that can neither run nor extend cancels
+   it. Entries stay success-gated so nothing half-applied strands
+   either.
+6. **Decline rather than approximate.** `r` on hard breaks (no line
+   joining), `>>`/`<<` outside lists (never a tab character into rich
+   text), `openLine` on unrecognized split shapes, quote objects on
+   lines without a pair: a declined command beats a corrupted document,
+   and a decline is always *silent no-op + consume*, never an error
+   surface.
+7. **Fix in the shared helper, not the call sites.** The re-anchored
+   caret recovery went into `caretPoint` (every block-model consumer
+   recovered at once), the change-caret guarantee into the two `c` entry
+   points. Call-site patches multiply divergent behavior; helper fixes
+   multiply coverage.
+8. **Performance is a correctness property here.** The block model
+   exists because the old global offset mapper mutated the selection to
+   *measure* (O(N²) renders) and that churn is what desynchronized
+   ProseMirror. "Fast" and "does not fight the page's editor" are the
+   same design; any new command must be O(block) and render-free.
+9. **Decisions explicitly taken, do not relitigate without cause:**
+   undo/redo stay native `execCommand` (re-tested working on both Jira
+   and Slack; no delegation code, per user decision — site-specific
+   history needs go to the rc); `lineSelections` stays a WeakMap (§6.4);
+   visual-mode exits deselect, freeing keys like `f` for the user's
+   hint-mode binds; `;`/`,` and `n`/`N` repeat the ORIGINAL direction
+   and never rewrite stored state; code spans are `code`, `tt` and
+   `span.code` — ADF's real set, no style sniffing; misdirected smart
+   quotes (close-shaped with none open) start pairs.
+
+## 10. Hard-won facts about pages, Firefox and the test rig
+
+Each of these cost a debugging session; none is obvious from the code.
+
+**Pages and editors**
+
+1. Jira is ProseMirror + Atlassian's ADF. ADF renders the inline code
+   mark as `<span class="code" spellcheck="false">`, **not** `<code>`
+   (verified in `@atlaskit/adf-schema`, `schema/marks/code.js`, fetched
+   from unpkg — it also parses `code`, `tt` and pre-wrap/monospace
+   spans). When a site's DOM is unknown, read its shipped schema source
+   instead of guessing; the local fixture had `<code>` and lied.
+2. ProseMirror/Firefox append `<br class="ProseMirror-trailingBreak">`
+   and ZWSP placeholder text nodes around trailing breaks. Never place
+   selection endpoints inside them — editing one desyncs the page's
+   model. `isPlaceholderText` is exactly `textContent === "\u200b"`.
+3. ProseMirror eats one adjacent space on delete+type near an emptied
+   mark — page-native, not ours to fix. Corollary for fixtures: a
+   handler that *manufactures* a double space will be normalized by
+   Firefox's next keystroke, and your assertion then measures Firefox,
+   not your fix. Design fixtures without collapsible-space noise.
+4. PM split-at-end moves the caret into the new block; split-at-start
+   leaves it with the pushed-down text. `openLine` verifies the opened
+   unit against a pre-Enter snapshot instead of assuming either.
+5. Pages consume untrusted synthetic keydown for editing keys —
+   Backspace, Enter, Tab(+Shift) — and `preventDefault` means "handled".
+   No editor acts on synthetic *arrow* keys; that path is dead, and the
+   open-lines fixture that once faked ArrowUp was masking this.
+6. Editors rewrite the DOM around the caret when applying their own
+   formatting (Jira's backtick input rule) and the selection can come
+   back anchored on an element *above* every block. Symptom signature:
+   motions using the block model die while h/l (native caret) still
+   work. That signature is how step 11 was diagnosed.
+7. Slack deletes through its own model, drops the emptied code span,
+   merges neighbors and lands the caret at the END of the merged run.
+   The user's two-span observation ("caret just before the second
+   span") is what identified the mechanism — one precise repro beats a
+   page of speculation, so ask for exactly that.
+8. Smart quotes guess direction: a quote typed after a word character
+   becomes close-shaped, so `i"abc"` can arrive as `i”abc”`. A
+   close-shaped quote with none open therefore *starts* a pair.
+
+**Firefox**
+
+9. `selection.toString()` collapses whitespace per layout AND inserts
+   `\n` between block elements; `range.toString()` differs. Caret-
+   measuring helpers must pick one and account for separators (see
+   `vim_motions`' `pos()`: `"abc\ndef"` is 7, not 6).
+10. A collapsed textarea selection reports direction `"forward"`,
+    never `"none"`.
+11. `document.execCommand("delete"/"insertText","")` places the caret at
+    the deletion start — the good default — but strips neighboring
+    whitespace at element-level endpoints (see fact 4 in §9).
+12. `window.tri` exists only on extension pages (the newtab, the
+    commandline frame), **not on ordinary pages**. "tri is undefined on
+    my fixture" does not mean the content script is missing — bound
+    keys acting is the real evidence. Waiting for `window.tri` after
+    navigating to a fixture will time out 100% of the time.
+13. Real `<C-u>`/`<C-d>` cannot be intercepted for testing (Firefox
+    reserves them); the suites use F9/F10 substitutes.
+14. PM input-rule handlers receive `(state, match, start, end)` where
+    `end` is the caret *before* the typed char — the typed char is not
+    in the document yet, and the handler must include it in its
+    transaction. Getting this backwards silently eats a character.
+
+**Test rig**
+
+15. After `driver.get`, content-script state may lag navigation; wait
+    for a page marker (`window.view`, an element) rather than for
+    `window.tri` (see fact 12). Config is set on the newtab *before*
+    navigating — it persists in background storage.
+16. Backticks inside an `executeScript` template literal terminate it.
+    Build such strings page-side: `String.fromCharCode(96)`.
+17. UTF-8 fixtures (curly quotes) need
+    `Content-Type: text/html; charset=utf-8` or the assertions read
+    garbage.
+18. The geckodriver PATH warning is noise (Selenium Manager resolves
+    it). For probes outside the repo, run node with
+    `NODE_PATH=/home/matthias/git/tridactyl/node_modules`.
+19. The repeatable debugging loop that cracked the last four bugs:
+    reproduce the *page's* misbehavior in a local fixture that mimics
+    it (a Backspace handler that misplaces the caret like Slack; a
+    host-anchored selection like Jira's conversion), fix, pin with an
+    e2e test, then confirm no-op-ness against real ProseMirror. A
+    hostile fixture needs no access to the site and guards the fix
+    forever.
+
+## 11. What is open at wrap-up
+
+State: branch `feature/vim-edit`, tip `592f0e63` ("c leaves the caret
+where the changed text began"), tree clean, add-on built as
+`web-ext-artifacts/tridactyl-1.25.1.zip`. The user's own commits are
+interleaved in the history (vim theme, C-r redo, mode-coloured editor,
+visual-hints-return-to-input) — treat them as load-bearing user
+preferences, not POC scaffolding to clean up.
+
+**Deferred features, in the recommended order** (each is a batch with
+its own design questions; all were consciously postponed):
+
+1. **Counts** (`3w`, `d2w`) — touches the controller parser, the
+   operator maps and every motion; do this first because dot-repeat and
+   registers build on the count-aware plumbing.
+2. **Dot-repeat** (`.`) — needs a recorded edit description per change
+   path; the change-caret point machinery is a natural place to hang it.
+3. **Registers** beyond the unnamed one (`"a`–`"z`, `+`/`*`), then
+   macros (`q`/`@`).
+4. The small deferred commands: `dfx`/`ctx` (f/t as operator motions),
+   multi-line visual indent, `R`, regex/smartcase search, `gn`.
+
+**Known gaps, none user-visible so far:**
+
+- `C` (delete to line end) uses its own path and has no change-start
+  caret guarantee; if Slack misplaces it as it did `ci\``, add the same
+  compare-then-restore around `delete_to_line_end` — the pattern is
+  two lines now that `keepChangeCaret` exists. The `d`/`x` family is
+  likewise uncovered; no report to date.
+- `caretPoint`'s re-anchor mapping prefers the *following* block, while
+  Firefox's own `h` from a host-level anchor moves to the preceding
+  text end. One block of asymmetry in a state that should never persist
+  past one keypress; acceptable unless a real workflow notices.
+- Undo/redo are native `execCommand` only, by explicit user decision;
+  site-specific history handling belongs in the rc (see the Jira
+  `bindurl`), not the code.
+
+**Awaiting confirmation:** the user should re-validate Slack `ci\``
+after `592f0e63` (the change-start guarantee was built against a
+fixture that mimics it, but Slack itself has not been re-tested).
+
+**Upstream reality:** this is a local POC, not upstream-ready, and
+`AGENTS.md` sets hard constraints for any Tridactyl PR: first PR under
+50 lines, only relevant files/lines, no e2e tests submitted (they are
+local guards), 🤖-prefixed commits/PRs, and a documented human test. The
+52 local suites and the rc-driven setup are POC artifacts. If pieces are
+extracted later, the self-contained candidates are: the `caretPoint`
+re-anchor recovery, the misdirected-smart-quote pairing, the `span.code`
+detection, and the change-caret guarantee — each is small, generic and
+comes with a focused fixture. The command surface as a whole would need
+an upstreaming discussion about default maps and scope before any of it
+leaves this branch.
