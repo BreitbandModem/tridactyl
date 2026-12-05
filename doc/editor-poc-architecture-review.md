@@ -16,14 +16,18 @@ what is open at wrap-up (§11).
 
 | Piece | Size | Role |
 |---|---|---|
-| `src/lib/editor.ts` | 2,251 lines | The command surface: legacy readline commands + all Vim commands, visual modes, operators, yank/put, open lines, undo/redo, search, f/t/r |
-| `src/lib/editor_text.ts` | 447 lines | Layer C: pure string functions (motions, pairs, word classes) — no DOM, unit-testable |
-| `src/lib/editor_dom.ts` | 548 lines | Layers A/B: block model (`buildBlockText`, `caretPoint`, `blockCaret`), `dispatchSyntheticKey`, page-first `deleteRichSelection` |
-| `src/lib/config.ts` | ~100 lines added | Default maps for the editor modes (`editorvisualmaps`, `editorvisuallinemaps`, `editoroperatormaps`) |
-| `src/content/editor.ts` | 131 lines | Command proxy: focus routing, unnamed register, mode transitions as data |
+| `src/lib/editor.ts` | 1,428 lines | The command surface: legacy readline commands + the motions/operators/put/open lines that stay on the core side; re-exports the Vim modules |
+| `src/lib/vim/` | 1,298 lines | The opt-in Vim layer: `search.ts`, `visual.ts`, `find.ts`, `operator.ts`, `indent.ts`, `modes.ts` |
+| `src/lib/editor_text.ts` | 486 lines | Layer C: pure string functions (motions, pairs, word classes) — no DOM, unit-testable |
+| `src/lib/editor_dom.ts` | 583 lines | Layers A/B: block model (`buildBlockText`, `caretPoint`, `blockCaret`), `dispatchSyntheticKey`, page-first `deleteRichSelection` |
+| `src/lib/editor_caret.ts` | 19 lines | `inputCaret` / `inputSelectionEnds` for the editor layer |
+| `src/lib/vim/modes.ts` | 149 lines | Field-mode list, status-ring logic, default mode maps |
+| `src/lib/config.ts` | ~4 lines added | References the default maps from `vim/modes.ts` |
+| `src/content/editor.ts` | 129 lines | Command proxy: focus routing, unnamed register, mode transitions as data |
 | `src/parsers/editorcharmode.ts` | 55 lines | The one-key capture mode for f/t/F/T/r |
-| `tridactylrc` | 110 lines | Input-mode bindings + site-specific tweaks (the only place site knowledge belongs) |
-| `e2e_tests/*.local.test.ts` | 52 files, 196 tests | The behavior net for all of the above |
+| `contrib/vim-edit.rc` | 110 lines | Opt-in binds: input mode, editor modes, colourscheme, site tweaks |
+| `tridactylrc` | 3 lines | Sources `contrib/vim-edit.rc` |
+| `e2e_tests/*.local.test.ts` | 39 suites, 193 tests | The behavior net for all of the above |
 
 The original review measured `editor.ts` at ~1,660 lines before the module
 split (§6.4) — sizes above are current.
@@ -456,6 +460,19 @@ Each step is independently shippable and leaves the local suite green.
    `editor_find_operator` suite for all four finds, yank+paste, change
    with typing, the adjacent and missing aborts, Escape, and a
    textarea. Counts (`d2fx`) remain deferred with the rest.
+18. **The Vim layer is now an opt-in library: landed.** The Vim commands
+   live under `src/lib/vim/`: `search.ts`, `visual.ts`, `find.ts`,
+   `operator.ts`, `indent.ts` and `modes.ts`. `editor.ts` re-exports the
+   public commands and keeps only the pre-existing editor primitives
+   (legacy readline, delete/change, put/open lines, the operator
+   dispatcher). The mode maps moved out of `config.ts` (which now
+   references them), the field-mode list and status-ring logic moved out
+   of `state_content.ts`/`content.ts`, and `inputCaret` /
+   `inputSelectionEnds` moved from `editor_utils.ts` to
+   `editor_caret.ts`, reverting that generic util file. The opt-in binds
+   moved from `tridactylrc` to `contrib/vim-edit.rc`; `tridactylrc`
+   sources it. No behaviour change: unit tests and the editor sweep are
+   green.
 
 ## 7. Risks and open questions
 
@@ -508,31 +525,45 @@ code alone:
    (§8.3).
 5. User reloads the add-on in their browser and reports from real Jira
    and Slack; the rc changes need `:source
-   /home/matthias/git/tridactyl/tridactylrc`.
+   /home/matthias/git/tridactyl/contrib/vim-edit.rc`.
 
-The editor sweep (39 suites / 193 tests after the find-operator
-batch) is one `jest e2e_tests/editor_ e2e_tests/vim_motions
---runInBand` batch (each test is a full Firefox round trip, so a
+The editor sweep (39 suites / 193 tests as of the isolation batch)
+is one `jest e2e_tests/editor_ e2e_tests/vim_motions --runInBand`
+batch (each test is a full Firefox round trip, so a
 generous timeout helps).
 
 ### 8.2 What lives where
 
-- Motions/operators/put/indent/open lines: `src/lib/editor.ts`
-  (the command surface, `text.*` excmds). Search: `editor_search.ts`;
-  visual motions, text objects and visual edits: `editor_visual.ts`
-  (both re-exported by `editor.ts`). Pure string logic: everything in
+The Vim layer is an opt-in library under `src/lib/vim/`. Rule for new
+work: **new Vim commands go in `vim/`; `editor.ts` only re-exports them,
+and core config/content files only reference the Vim layer.**
+
+- Core command surface: `src/lib/editor.ts` — the legacy readline
+  commands plus the motions/operators/put/open-line code that shares
+  the pre-existing editor primitives. It re-exports every public Vim
+  command from `vim/`. The generated metadata does not enumerate
+  `text.*` (typedoc cannot expand the proxy's mapped type), so the
+  runtime proxy over `editor.ts`'s exports is the contract and
+  re-exports are safe.
+- Vim layer: `vim/search.ts` (/, ?, n, N, *, #), `vim/visual.ts`
+  (visual motions, text objects, delete/yank/change/deselect),
+  `vim/find.ts` (f/t/F/T/r, ; and ,, dfx/ctx), `vim/operator.ts`
+  (pending d/c/y state and the shared finish step), `vim/indent.ts`
+  (>>/<< and visual >/<), `vim/modes.ts` (field-mode list,
+  status-ring display helpers, default mode maps).
+- Editor-level helpers shared by core and Vim: `editor_caret.ts`
+  (`inputCaret`, `inputSelectionEnds`). Pure string logic:
   `editor_text.ts`. Block model and page delegation: `editor_dom.ts`.
-  The generated metadata does not enumerate `text.*` (typedoc cannot
-  expand the proxy's mapped type), so the runtime proxy over
-  `editor.ts`'s exports is the contract and re-exports are safe.
-- Mode wiring: default maps in `src/lib/config.ts`; the proxy's
-  transition tables in `src/content/editor.ts`; the mode parsers and
-  dead-end operator cancellation in `src/content/controller_content.ts`;
-  the one-key capture in `src/parsers/editorcharmode.ts`.
-- User-facing binds: `tridactylrc` — motions, f/t/r, search, indent,
-  operators, o/O, visual-mode entries. Compiled defaults carry the visual
-  and operator mode internals, so the rc only decides what *input mode*
-  exposes.
+- Mode wiring: `config.ts` references the default maps from
+  `vim/modes.ts`; the proxy's transition tables are in
+  `src/content/editor.ts`; the mode parsers and dead-end operator
+  cancellation are in `src/content/controller_content.ts`; the one-key
+  capture is `src/parsers/editorcharmode.ts`.
+- User-facing binds: `contrib/vim-edit.rc` — motions, f/t/r, search,
+  indent, operators, o/O, visual-mode entries, the colourscheme and
+  site tweaks. `tridactylrc` only sources it. Compiled defaults carry
+  the visual and operator mode internals, so the rc only decides what
+  *input mode* exposes.
 - `src/lib/editor_dom.ts`'s `caretPoint` is the single place the caret
   enters the block model; `deleteRichSelection` is the single place a
   rich deletion is delegated. New commands should route through both
