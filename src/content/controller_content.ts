@@ -19,6 +19,7 @@ import * as generic from "@src/parsers/genericmode"
 import * as nmode from "@src/parsers/nmode"
 import * as Messaging from "@src/lib/messaging"
 import * as config from "@src/lib/config"
+import * as keypressoverlay from "@src/content/keypressoverlay"
 import { mode2maps } from "@src/lib/binding"
 
 const logger = new Logger("controller")
@@ -308,7 +309,13 @@ function* ParserController() {
                     }
                 }
 
+                const mapstrs = mapstrsForMode(contentState.mode)
                 if (response.exstr) {
+                    if (response.isMatch) {
+                        keypressoverlay.showKeys(
+                            formatKeysForModeIndicator(keyEvents, mapstrs),
+                        )
+                    }
                     exstr = response.exstr
                     break
                 } else {
@@ -316,8 +323,11 @@ function* ParserController() {
                     // show current keyEvents as a suffix of the contentState
                     const suffix = formatKeysForModeIndicator(
                         keyEvents,
-                        mapstrsForMode(contentState.mode),
+                        mapstrs,
                     )
+                    if (response.keys.length > 0) {
+                        keypressoverlay.showKeys(suffix)
+                    }
                     if (previousSuffix !== suffix) {
                         contentState.suffix = suffix
                         previousSuffix = suffix
