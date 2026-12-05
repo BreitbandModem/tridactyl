@@ -269,6 +269,7 @@ export class default_config {
         gE: "text.visual_motion backward_big_word_end",
         "0": "text.visual_motion line_start",
         "^": "text.visual_motion line_first_nonblank",
+        _: "text.visual_motion line_first_nonblank",
         $: "text.visual_motion line_end",
         "%": "text.visual_motion matching_bracket",
         "{": "text.visual_motion previous_paragraph",
@@ -330,6 +331,7 @@ export class default_config {
         gE: "text.operator_apply backward_big_word_end",
         "0": "text.operator_apply line_start",
         "^": "text.operator_apply line_first_nonblank",
+        _: "text.operator_apply line_first_nonblank",
         $: "text.operator_apply line_end",
         "%": "text.operator_apply matching_bracket",
         "{": "text.operator_apply previous_paragraph",
@@ -414,6 +416,7 @@ export class default_config {
         $: "scrollto 100 x",
         // "0": "scrollto 0 x", // will get interpreted as a count
         "^": "scrollto 0 x",
+        _: "scrollto 0 x",
         H: "back",
         L: "forward",
         "<C-o>": "jumpprev",
