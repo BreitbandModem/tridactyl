@@ -266,3 +266,28 @@ test("find and replace work in textareas", async () => {
     await driver.actions().sendKeys("X").perform()
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("alpha betX")
 })
+
+test("the indicator and field ring show editorchar while a find waits", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await driver.executeScript(`
+        const text = document.getElementById("line").firstChild
+        document.getSelection().setBaseAndExtent(text, 2, text, 2)
+        return true
+    `)
+    await driver.actions().sendKeys("f").perform()
+    await driver.sleep(120)
+    // One-key capture is its own mode, not insert: the indicator's
+    // class and the focused editor's colour follow it.
+    expect(await driver.executeScript<[string, string]>(`
+        const indicator = document.querySelector(".TridactylStatusIndicator")
+        return [
+            document.documentElement.dataset.tridactylFieldMode || "",
+            indicator ? indicator.className : "",
+        ]
+    `)).toEqual(["editorchar", expect.stringContaining("TridactylModeeditorchar")])
+    await driver.actions().sendKeys("a").perform()
+    await driver.sleep(60)
+    expect(await driver.executeScript<string>('return document.documentElement.dataset.tridactylFieldMode || ""'))
+        .toBe("input")
+})

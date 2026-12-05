@@ -12,9 +12,12 @@ jest.setTimeout(35000)
 // tests bind the search commands directly with fixed queries; the last
 // test drives the real / prompt through the command line.
 
-const server = createServer((_request, response) => {
+const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html")
-    response.end('<!doctype html><div contenteditable="true" id="rich"><p>alpha beta gamma</p><p>delta beta epsilon</p><p>zeta beta eta</p></div><textarea id="plain"></textarea>')
+    const markup = request.url === "/start"
+        ? '<!doctype html><div contenteditable="true" id="rich"><p>beta gamma</p><p>delta beta epsilon</p></div><textarea id="plain"></textarea>'
+        : '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta gamma</p><p>delta beta epsilon</p><p>zeta beta eta</p></div><textarea id="plain"></textarea>'
+    response.end(markup)
 })
 
 beforeAll(async () => {
@@ -25,7 +28,7 @@ afterAll(async () => {
 })
 afterEach(quitDrivers)
 
-async function openEditor(driver: Driver, id: string) {
+async function openEditor(driver: Driver, id: string, path = "/") {
     await driver.executeScript(`
         return (async () => {
             await tri.config.set("imaps", "<F8>", "mode input")
@@ -37,7 +40,7 @@ async function openEditor(driver: Driver, id: string) {
             await tri.config.set("inputmaps", "#", "text.editor_search_word_backward")
         })()
     `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
+    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)
     await driver.findElement(By.id(id)).click()
     await driver.actions().sendKeys(Key.F8).perform()
 }
@@ -122,6 +125,30 @@ test("searches select matches in textareas", async () => {
     await driver.actions().sendKeys("n").perform()
     expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
         .toEqual([13, 17])
+})
+
+test("backward search from the first match wraps to the last one", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich", "/start")
+    await place(driver, 0, 0)
+    await driver.actions().sendKeys("?").perform()
+    // The caret sits on the first match at the very start of the
+    // editor: nothing is before it, so the search wraps to the last.
+    expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
+})
+
+test("backward search in a textarea wraps from the first match", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "plain")
+    await driver.executeScript(`
+        const plain = document.getElementById("plain")
+        plain.value = "beta one beta two"
+        plain.setSelectionRange(0, 0)
+        return true
+    `)
+    await driver.actions().sendKeys("?").perform()
+    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
+        .toEqual([9, 13])
 })
 
 test("the / prompt searches through the command line", async () => {

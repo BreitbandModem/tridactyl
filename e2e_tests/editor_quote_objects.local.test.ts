@@ -248,6 +248,34 @@ test("i` still finds the code span from directly after it", async () => {
     expect(await selectedText(driver)).toBe("let x = 1")
 })
 
+test("i` finds the code span from directly after it, caret in the next text", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await driver.executeScript(`
+        const code = document.getElementById("cs")
+        const after = code.nextSibling
+        document.getSelection().setBaseAndExtent(after, 0, after, 0)
+        return true
+    `)
+    await driver.actions().sendKeys("v").perform()
+    await driver.actions().sendKeys("i", "`").perform()
+    expect(await selectedText(driver)).toBe("let x = 1")
+})
+
+test("i` finds the code span from directly before it, caret in the previous text", async () => {
+    const driver = await getDriver()
+    await openEditor(driver, "rich")
+    await driver.executeScript(`
+        const code = document.getElementById("cs")
+        const before = code.previousSibling
+        document.getSelection().setBaseAndExtent(before, before.length, before, before.length)
+        return true
+    `)
+    await driver.actions().sendKeys("v").perform()
+    await driver.actions().sendKeys("i", "`").perform()
+    expect(await selectedText(driver)).toBe("let x = 1")
+})
+
 test("i' jumps to the first quoted string later on the caret's line", async () => {
     const driver = await getDriver()
     await openEditor(driver, "rich")

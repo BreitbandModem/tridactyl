@@ -22,6 +22,11 @@ html[data-tridactyl-field-mode="editoroperator"] {
     --tridactyl-field-mode-color: #df8e1d;
 }
 
+/* f/t/F/T/r wait for one captured character. */
+html[data-tridactyl-field-mode="editorchar"] {
+    --tridactyl-field-mode-color: #df8e1d;
+}
+
 html[data-tridactyl-field-mode]
     :is(
         input,
@@ -75,6 +80,10 @@ html[data-tridactyl-field-mode]
     content: "OPERATOR";
 }
 
+.TridactylStatusIndicator.TridactylModeeditorchar::before {
+    content: "CHAR";
+}
+
 .TridactylStatusIndicator.TridactylModehint::before {
     content: "HINT";
 }
@@ -112,6 +121,11 @@ html[data-tridactyl-field-mode]
 }
 
 .TridactylStatusIndicator.TridactylModeeditoroperator {
+    background: #df8e1d !important;
+    color: #111111 !important;
+}
+
+.TridactylStatusIndicator.TridactylModeeditorchar {
     background: #df8e1d !important;
     color: #111111 !important;
 }
