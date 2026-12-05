@@ -37,7 +37,6 @@ import {
     motionTarget,
     parenPair,
     quotePair,
-    vimFindTarget,
     vimMotions,
     vimWordTarget,
 } from "@src/lib/editor_text"
@@ -69,15 +68,13 @@ export {
     editor_search_previous,
     editor_search_word_forward,
     editor_search_word_backward,
-} from "@src/lib/editor_search"
+} from "@src/lib/vim/search"
 
 import {
     keepChangeCaret,
     lineSelectionBounds,
     lineSelections,
-    rangeStartPoint,
     visualBackticks,
-    visual_delete,
     visual_inside_big_word,
     visual_inside_brackets,
     visual_inside_word,
@@ -88,8 +85,36 @@ import {
     visualTextObject,
     singleQuotePair,
     visualWord,
-    visual_yank,
-} from "@src/lib/editor_visual"
+} from "@src/lib/vim/visual"
+
+import {
+    applyOperatorSelection,
+    cancelOperator,
+    pendingOperator,
+    startOperator,
+    YankResult,
+} from "@src/lib/vim/operator"
+
+export {
+    vim_find,
+    vim_till,
+    vim_find_backward,
+    vim_till_backward,
+    vim_replace,
+    vim_char_apply,
+    vim_char_cancel,
+    vim_find_repeat,
+    vim_find_repeat_reverse,
+} from "@src/lib/vim/find"
+
+export {
+    editor_indent,
+    editor_outdent,
+    visual_indent,
+    visual_outdent,
+    visual_line_indent,
+    visual_line_outdent,
+} from "@src/lib/vim/indent"
 
 export {
     visual_motion,
@@ -125,7 +150,7 @@ export {
     visual_change,
     visual_line_change,
     visual_line_yank,
-} from "@src/lib/editor_visual"
+} from "@src/lib/vim/visual"
 
 /**
  * Behaves like readline's [delete_char](http://web.mit.edu/gnu/doc/html/rlman_1.html#SEC14), i.e. deletes the character to the right of the caret.
@@ -1074,292 +1099,6 @@ export function yank_to_line_end(e: HTMLElement): string | null {
     })
 }
 
-const editorOperators = new WeakMap<HTMLElement, "d" | "c" | "y">()
-
-/** The character command armed by f/t/F/T/r, completed by the
- * editorchar capture mode. */
-let pendingCharKind: "f" | "t" | "F" | "T" | "r" | null = null
-
-/** The last f/t/F/T per editor, for ; and ,. */
-const lastFind = new WeakMap<HTMLElement, { char: string, kind: "f" | "t" | "F" | "T" }>()
-
-function armChar(e: HTMLElement, kind: "f" | "t" | "F" | "T" | "r"): boolean {
-    if (!e) return false
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-    } else if (!applyToElem(e, input =>
-        input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) {
-        return false
-    }
-    pendingCharKind = kind
-    return true
-}
-
-/** Vim f: wait for the character to move to its next occurrence. */
-export const vim_find = (e: HTMLElement) => armChar(e, "f")
-
-/** Vim t: wait for the character to stop just before its occurrence. */
-export const vim_till = (e: HTMLElement) => armChar(e, "t")
-
-/** Vim F: like f, to the previous occurrence. */
-export const vim_find_backward = (e: HTMLElement) => armChar(e, "F")
-
-/** Vim T: like t, to the previous occurrence. */
-export const vim_till_backward = (e: HTMLElement) => armChar(e, "T")
-
-/** Vim r: wait for the character to replace the one under the caret. */
-export const vim_replace = (e: HTMLElement) => armChar(e, "r")
-
-/** The range an operator applies to for an f/t/F/T target. Vim's f/F
- * include the found character, t/T stop before it; in this insertion
- * point model that means the target's neighbouring offset on the far
- * side. A target equal to the caret is a zero-width motion, which Vim
- * aborts. */
-function findOperatorRange(
-    caret: number,
-    target: number,
-    kind: "f" | "t" | "F" | "T",
-): [number, number] | null {
-    if (target === caret) return null
-    return kind === "f" || kind === "t"
-        ? [caret, target + 1]
-        : [target, caret + 1]
-}
-
-/** Apply the character captured by the editorchar mode, running the
- * command that armed it. The code point arrives as a string: the
- * commandline frame forwards editor functions as strings. When an
- * operator is pending (dfx, ctx), the captured character is its
- * motion instead of a plain move. */
-export function vim_char_apply(
-    e: HTMLElement,
-    code?: string,
-): boolean | "d" | "c" | YankResult | null {
-    const kind = pendingCharKind
-    pendingCharKind = null
-    if (!e || code === undefined || !kind) return false
-    const char = String.fromCodePoint(Number(code))
-    if (kind === "r") return replaceChar(e, char)
-    const kind4 = kind
-    const operator = editorOperators.get(e) || null
-    const move = (text: string, caret: number, repeat: boolean) => {
-        const target = vimFindTarget(text, caret, char, kind4, repeat)
-        if (target === null) return null
-        lastFind.set(e, { char, kind: kind4 })
-        return target
-    }
-    const abort = () => {
-        editorOperators.delete(e)
-        return false
-    }
-    if (e.isContentEditable) {
-        const model = blockCaret(e)
-        if (!model) return abort()
-        const target = move(model.text, model.textOffset, false)
-        if (target === null) return abort()
-        if (!operator) return setBlockCaret(e, { block: model.block, offset: target })
-        const range = findOperatorRange(model.textOffset, target, kind4)
-        if (!range) return abort()
-        const [startNode, startOffset] = blockPointToDom(model.block, range[0])
-        const [endNode, endOffset] = blockPointToDom(model.block, range[1])
-        if (!startNode || !endNode || !e.contains(startNode) || !e.contains(endNode))
-            return abort()
-        const selection = e.ownerDocument.getSelection()
-        selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
-        return applyOperatorSelection(e, operator, () =>
-            setBlockCaret(e, { block: model.block, offset: model.textOffset }))
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null) return false
-        const caret = inputCaret(input)
-        const target = move(input.value, caret, false)
-        if (target === null) return abort()
-        if (!operator) {
-            input.setSelectionRange(target, target)
-            return true
-        }
-        const range = findOperatorRange(caret, target, kind4)
-        if (!range) return abort()
-        input.setSelectionRange(range[0], range[1])
-        return applyOperatorSelection(e, operator, () =>
-            input.setSelectionRange(caret, caret))
-    })
-}
-
-/** Forget an armed character command: Escape or a non-character key.
- * Cancels a pending operator too: d f Escape must leave neither the
- * capture nor the operator armed. */
-export function vim_char_cancel(e?: HTMLElement): boolean {
-    pendingCharKind = null
-    if (e) editorOperators.delete(e)
-    return true
-}
-
-/** Vim ;: repeat the last f/t/F/T in its original direction, moving
- * past the occurrence a t/T already sits next to. */
-export const vim_find_repeat = (e: HTMLElement) => findRepeat(e, false)
-
-/** Vim ,: repeat the last find in the opposite direction, every time -
- * enough presses walk past the original starting point. */
-export const vim_find_repeat_reverse = (e: HTMLElement) => findRepeat(e, true)
-
-/** >> and << (and visual > and <): change the nesting of the list item
- * under the caret by giving the page its own Tab or Shift-Tab, as Jira's
- * editor does interactively. Outside lists, or for pages that ignore
- * the key, decline: inserting tab characters into rich text would be
- * wrong. */
-function dispatchListKey(e: HTMLElement, shift: boolean): boolean {
-    const selection = e.ownerDocument.getSelection()
-    if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
-    // Resolve the list item from the caret's DOM point, not the block
-    // model: a line that already has a nested list is no longer a leaf
-    // block, but the page still needs its own Tab at that caret.
-    const focus = selection.focusNode
-    const element = focus.nodeType === Node.ELEMENT_NODE
-        ? focus as Element
-        : focus.parentElement
-    const item = element?.closest("li")
-    if (!item || item === e || !e.contains(item)) return false
-    const html = e.innerHTML
-    const consumed = dispatchSyntheticKey(e, "Tab", shift)
-    return consumed || e.innerHTML !== html
-}
-
-/** >> : nest the list item under the caret one level deeper. */
-export const editor_indent = (e: HTMLElement) =>
-    !e || !e.isContentEditable ? false : dispatchListKey(e, false)
-
-/** << : lift the list item under the caret one level out. */
-export const editor_outdent = (e: HTMLElement) =>
-    !e || !e.isContentEditable ? false : dispatchListKey(e, true)
-
-/** The blocks a visual selection spans, in document order: the selected
- * line range in linewise mode, or every block from the anchor's to the
- * focus's for a character selection. */
-function visualSelectionBlocks(e: HTMLElement): HTMLElement[] {
-    const blocks = editorBlocks(e)
-    const state = lineSelections.get(e)
-    if (state) {
-        const { first, last } = lineSelectionBounds(state, blocks.length)
-        return blocks.slice(first, last + 1)
-    }
-    const selection = e.ownerDocument.getSelection()
-    if (!selection?.anchorNode || !selection.focusNode) return []
-    const containing = (node: Node) =>
-        blocks.findIndex(block => block === node || block.contains(node))
-    const anchor = containing(selection.anchorNode)
-    const focus = containing(selection.focusNode)
-    if (anchor < 0 || focus < 0) return []
-    return blocks.slice(Math.min(anchor, focus), Math.max(anchor, focus) + 1)
-}
-
-/** Visual > and < indent every line the selection spans one at a time,
- * collapsing to each line's start so the page's Tab cannot renest the
- * whole selection. Lines are processed bottom-up for indent and
- * top-down for outdent, so restructuring one line does not move the
- * ones still to do; a line the page re-rendered away is skipped. The
- * caret returns to the selection's first line, as in Vim. */
-function visualIndent(
-    e: HTMLElement,
-    shift: boolean,
-): boolean | Promise<boolean> {
-    if (!e || !e.isContentEditable) return false
-    const targets = visualSelectionBlocks(e)
-    if (!targets.length) return false
-    const ordered = shift ? targets : targets.slice().reverse()
-    return (async () => {
-        let changed = false
-        for (const block of ordered) {
-            if (!block.isConnected || !e.contains(block)) continue
-            const selection = e.ownerDocument.getSelection()
-            const [node, offset] = blockBoundary(block, false)
-            if (!node || !e.contains(node)) continue
-            selection.setBaseAndExtent(node, offset, node, offset)
-            // Let the page read the collapsed caret before the key arrives.
-            await new Promise<void>(resolve => setTimeout(resolve, 0))
-            if (dispatchListKey(e, shift)) changed = true
-            // Let the page finish any re-render before the next line.
-            await new Promise<void>(resolve => setTimeout(resolve, 0))
-        }
-        const first = targets[0]
-        if (first.isConnected && e.contains(first)) {
-            const selection = e.ownerDocument.getSelection()
-            const [node, offset] = blockBoundary(first, false)
-            if (node && e.contains(node))
-                selection.setBaseAndExtent(node, offset, node, offset)
-        }
-        return changed
-    })()
-}
-
-/** Visual > : indent every selected line. */
-export const visual_indent = (e: HTMLElement) => visualIndent(e, false)
-
-/** Visual < : outdent every selected line. */
-export const visual_outdent = (e: HTMLElement) => visualIndent(e, true)
-
-/** Visual line > : indent every selected line. */
-export const visual_line_indent = (e: HTMLElement) => visualIndent(e, false)
-
-/** Visual line < : outdent every selected line. */
-export const visual_line_outdent = (e: HTMLElement) => visualIndent(e, true)
-
-function findRepeat(e: HTMLElement, reverse: boolean): boolean {
-    if (!e) return false
-    const find = lastFind.get(e)
-    if (!find) return false
-    const flip: Record<"f" | "t" | "F" | "T", "f" | "t" | "F" | "T"> = {
-        f: "F", t: "T", F: "f", T: "t",
-    }
-    // ; always repeats the original direction and , always the opposite
-    // one; the stored find is never rewritten, so , keeps walking past
-    // the original starting point instead of toggling back.
-    const kind = reverse ? flip[find.kind] : find.kind
-    if (e.isContentEditable) {
-        const model = blockCaret(e)
-        if (!model) return false
-        const target = vimFindTarget(model.text, model.textOffset, find.char, kind, true)
-        if (target === null) return false
-        return setBlockCaret(e, { block: model.block, offset: target })
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null) return false
-        const caret = inputCaret(input)
-        const target = vimFindTarget(input.value, caret, find.char, kind, true)
-        if (target === null) return false
-        input.setSelectionRange(target, target)
-        return true
-    })
-}
-
-/** Vim r: replace the character under the caret, keeping surrounding
- * formatting. Line breaks are not replaceable: that would join lines. */
-function replaceChar(e: HTMLElement, char: string): boolean {
-    if (e.isContentEditable) {
-        const model = blockCaret(e)
-        if (!model) return false
-        const at = model.textOffset
-        if (at >= model.text.length || model.text[at] === "\n") return false
-        const start = blockPointToDom(model.block, at)
-        const end = blockPointToDom(model.block, at + 1)
-        if (!start[0] || !end[0]) return false
-        const selection = e.ownerDocument.getSelection()
-        selection.setBaseAndExtent(start[0], start[1], end[0], end[1])
-        return e.ownerDocument.execCommand("insertText", false, char)
-    }
-    return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
-        if (input.selectionStart === null) return false
-        const caret = inputCaret(input)
-        if (caret >= input.value.length || input.value[caret] === "\n") return false
-        input.setSelectionRange(caret, caret + 1)
-        return input.ownerDocument.execCommand("insertText", false, char)
-    })
-}
-
 /** Begin an opt-in editor operator, completed by a motion or text object. */
 export function operator_start(e: HTMLElement, operator?: string): boolean {
     if (!e || (operator !== "d" && operator !== "c" && operator !== "y")) return false
@@ -1372,13 +1111,13 @@ export function operator_start(e: HTMLElement, operator?: string): boolean {
         input.selectionStart !== null && input.selectionStart === input.selectionEnd)) {
         return false
     }
-    editorOperators.set(e, operator)
+    startOperator(e, operator)
     return true
 }
 
 /** Cancel a pending operator without editing the field. */
 export function operator_cancel(e: HTMLElement): boolean {
-    if (e) editorOperators.delete(e)
+    if (e) cancelOperator(e)
     return true
 }
 
@@ -1406,12 +1145,6 @@ function selectChangeWord(e: HTMLElement): boolean {
     })
 }
 
-interface YankResult {
-    operator: "y"
-    text: string
-    linewise: boolean
-}
-
 /** Motion and text-object selectors for the operator dispatcher. */
 const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
     w: e => visualWord(e, "forward"),
@@ -1432,34 +1165,9 @@ const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
     around_big_word: visual_around_big_word,
 }
 
-/** Apply a pending operator whose motion has already selected its
- * range: yank it and restore the caret, or delete it (keeping the
- * change start for c). Consumes the operator on every path. */
-function applyOperatorSelection(
-    e: HTMLElement,
-    operator: "d" | "c" | "y",
-    restore: () => void,
-): "d" | "c" | YankResult | null {
-    if (operator === "y") {
-        const text = visual_yank(e)
-        restore()
-        editorOperators.delete(e)
-        return text === null ? null : { operator: "y", text, linewise: false }
-    }
-    const changePoint = operator === "c" && e.isContentEditable ? rangeStartPoint(e) : null
-    const deletion = visual_delete(e)
-    if (!deletion) {
-        editorOperators.delete(e)
-        return null
-    }
-    if (changePoint) keepChangeCaret(e, changePoint, deletion)
-    editorOperators.delete(e)
-    return operator
-}
-
 /** Apply the pending operator to a Vim motion or text object. */
 export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | YankResult | null {
-    const operator = e && editorOperators.get(e)
+    const operator = e && pendingOperator(e)
     if (!operator) return null
     if (motion === "line") {
         if (operator === "y") {
@@ -1467,23 +1175,23 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
             if (text === null) {
                 // The yank failed: consume the pending operator, as Vim
                 // cancels an operator whose motion fails.
-                editorOperators.delete(e)
+                cancelOperator(e)
                 return null
             }
-            editorOperators.delete(e)
+            cancelOperator(e)
             return { operator: "y", text, linewise: true }
         }
         if (operator === "d") {
-            editorOperators.delete(e)
+            cancelOperator(e)
             return delete_line(e) ? "d" : null
         }
         if (operator === "c") {
-            editorOperators.delete(e)
+            cancelOperator(e)
             // cc empties the line for replacement; the proxy switches to
             // insert mode on the "c" result once the edit is done.
             return change_line(e) ? "c" : null
         }
-        editorOperators.delete(e)
+        cancelOperator(e)
         return null
     }
     const selection = e.isContentEditable ? e.ownerDocument.getSelection() : null
@@ -1497,7 +1205,7 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
             (vimMotions.has(motion) ? visual_motion(e, motion) : false)
         : false
     if (!selected) {
-        editorOperators.delete(e)
+        cancelOperator(e)
         return null
     }
     return applyOperatorSelection(e, operator, () => {
