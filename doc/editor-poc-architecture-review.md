@@ -442,6 +442,20 @@ Each step is independently shippable and leaves the local suite green.
    `editor_indent` for a two- and a three-line linewise selection, a
    reversed anchor, a top-down outdent, a character selection and the
    textarea decline.
+17. **f/t/F/T as operator motions: landed.** `dfx`, `dtx`, `dFx`,
+   `dTx`, `yfx` and `cfx` work by adding the four finds to
+   `editoroperatormaps`: they arm the existing one-key capture, and
+   `vim_char_apply` checks for a pending operator. It builds the
+   charwise range in the block model, reusing the operator delete/yank/
+   change path (and so `keepChangeCaret` for c). f/F include the found
+   character and t/T stop before it; a target equal to the caret or a
+   missing one aborts and consumes the operator. Escape and non-
+   character keys cancel the operator too (`vim_char_cancel`), not just
+   the capture. The proxy's `operator_apply` special case became
+   `commandMeta.operator`, shared by both commands. Pinned in the new
+   `editor_find_operator` suite for all four finds, yank+paste, change
+   with typing, the adjacent and missing aborts, Escape, and a
+   textarea. Counts (`d2fx`) remain deferred with the rest.
 
 ## 7. Risks and open questions
 
@@ -496,14 +510,16 @@ code alone:
    and Slack; the rc changes need `:source
    /home/matthias/git/tridactyl/tridactylrc`.
 
-The editor sweep is 38 suites / 174 tests; run it as one
+The editor sweep is one
 `jest e2e_tests/editor_ e2e_tests/vim_motions --runInBand` batch (each
 test is a full Firefox round trip, so a generous timeout helps).
 
 ### 8.2 What lives where
 
-- Motions/operators/text objects/search/put/indent: `src/lib/editor.ts`
-  (the command surface, `text.*` excmds). Pure string logic: everything in
+- Motions/operators/put/indent/open lines: `src/lib/editor.ts`
+  (the command surface, `text.*` excmds). Search: `editor_search.ts`;
+  visual motions, text objects and visual edits: `editor_visual.ts`
+  (both re-exported by `editor.ts`). Pure string logic: everything in
   `editor_text.ts`. Block model and page delegation: `editor_dom.ts`.
 - Mode wiring: default maps in `src/lib/config.ts`; the proxy's
   transition tables in `src/content/editor.ts`; the mode parsers and
@@ -711,8 +727,7 @@ its own design questions; all were consciously postponed):
    Deferred by explicit user decision.
 3. **Registers** beyond the unnamed one (`"a`–`"z`, `+`/`*`), then
    macros (`q`/`@`). Deferred by explicit user decision.
-4. The small deferred commands: `dfx`/`ctx` (f/t as operator motions),
-   `R`, regex/smartcase search, `gn`.
+4. The small deferred commands: `R`, regex/smartcase search, `gn`.
 
 **Known gaps, none user-visible so far:**
 
