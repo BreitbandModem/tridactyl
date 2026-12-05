@@ -1,9 +1,135 @@
 import {
     bracketPair,
+    bracketTarget,
+    changeWordTarget,
+    lineBounds,
+    lineMoveTarget,
+    parenPair,
     quotePair,
     searchWrapIndex,
+    textParagraphTarget,
+    visibleLineEnd,
     vimFindTarget,
+    wordTextBounds,
 } from "@src/lib/editor_text"
+
+describe("lineBounds", () => {
+    test("returns the logical line around the caret", () => {
+        expect(lineBounds("alpha beta", 3)).toEqual([0, 10])
+        expect(lineBounds("ab\ncd", 1)).toEqual([0, 2])
+        expect(lineBounds("ab\ncd", 3)).toEqual([3, 5])
+        expect(lineBounds("ab\ncd", 5)).toEqual([3, 5])
+    })
+
+    test("a caret on the newline belongs to the line before it", () => {
+        expect(lineBounds("ab\ncd", 2)).toEqual([0, 2])
+    })
+
+    test("an empty text has one empty line", () => {
+        expect(lineBounds("", 0)).toEqual([0, 0])
+    })
+})
+
+describe("visibleLineEnd", () => {
+    test("hides editor placeholders at the end of the line", () => {
+        expect(visibleLineEnd("ab\u200b\u200b", 0)).toBe(2)
+        expect(visibleLineEnd("alpha beta", 0)).toBe(10)
+    })
+})
+
+describe("wordTextBounds", () => {
+    test("selects the word around the caret", () => {
+        expect(wordTextBounds("alpha beta", 2, false)).toEqual([0, 5])
+    })
+
+    test("around includes the whitespace after the word", () => {
+        expect(wordTextBounds("alpha beta", 2, true)).toEqual([0, 6])
+    })
+
+    test("big words run through punctuation", () => {
+        expect(wordTextBounds("a-b c", 1, false, true)).toEqual([0, 3])
+    })
+
+    test("a caret in whitespace takes the next word", () => {
+        expect(wordTextBounds("alpha beta", 5, false)).toEqual([6, 10])
+    })
+
+    test("a selected ending word stays with the word before the caret", () => {
+        expect(wordTextBounds("alpha beta", 5, false, false, true)).toEqual([
+            0, 5,
+        ])
+    })
+
+    test("a caret at the line end stays on the last word", () => {
+        expect(wordTextBounds("alpha", 5, false)).toEqual([0, 5])
+    })
+})
+
+describe("changeWordTarget", () => {
+    test("cw stops before the trailing whitespace", () => {
+        expect(changeWordTarget("alpha beta", 0)).toBe(5)
+    })
+
+    test("cw from whitespace takes the next word", () => {
+        expect(changeWordTarget("alpha beta", 5)).toBe(6)
+    })
+
+    test("cw at the end changes nothing", () => {
+        expect(changeWordTarget("alpha", 5)).toBe(5)
+    })
+})
+
+describe("textParagraphTarget", () => {
+    const text = "one\n\ntwo\n\nthree"
+
+    test("} walks forward over blank-line paragraphs", () => {
+        expect(textParagraphTarget(text, 0, "forward")).toBe(5)
+        expect(textParagraphTarget(text, 5, "forward")).toBe(10)
+        expect(textParagraphTarget(text, 10, "forward")).toBe(text.length)
+    })
+
+    test("{ walks back, and again from the paragraph start", () => {
+        expect(textParagraphTarget(text, 7, "backward")).toBe(5)
+        expect(textParagraphTarget(text, 5, "backward")).toBe(0)
+        expect(textParagraphTarget(text, 0, "backward")).toBe(0)
+    })
+})
+
+describe("lineMoveTarget", () => {
+    const text = "one\ntwo\nthree"
+
+    test("moves by whole lines, keeping the column", () => {
+        expect(lineMoveTarget(text, 5, 1)).toBe(9)
+        expect(lineMoveTarget(text, 5, -1)).toBe(1)
+    })
+
+    test("clamps at the first and last line", () => {
+        expect(lineMoveTarget(text, 5, 10)).toBe(9)
+        expect(lineMoveTarget(text, 5, -10)).toBe(1)
+    })
+})
+
+describe("bracketTarget", () => {
+    const text = "a (b (c) d) e"
+
+    test("% finds the matching bracket from the opening one", () => {
+        // One past the closer, so an operator includes it.
+        expect(bracketTarget(text, 2)).toBe(11)
+        expect(bracketTarget("x (y)", 0)).toBe(5)
+    })
+
+    test("% finds the opening bracket from the closing one", () => {
+        expect(bracketTarget(text, 10)).toBe(2)
+    })
+
+    test("a line without brackets misses", () => {
+        expect(bracketTarget("no brackets", 0)).toBeNull()
+    })
+
+    test("an unmatched bracket misses", () => {
+        expect(bracketTarget("(unclosed", 0)).toBeNull()
+    })
+})
 
 describe("vimFindTarget", () => {
     test("f jumps to the next occurrence, skipping the caret's own", () => {
@@ -80,6 +206,18 @@ describe("searchWrapIndex", () => {
     test("misses return null, as does an empty query", () => {
         expect(searchWrapIndex("abc def", "zz", 4, true)).toBeNull()
         expect(searchWrapIndex("abc", "", 0, false)).toBeNull()
+    })
+})
+
+describe("parenPair", () => {
+    test("picks the innermost paren pair", () => {
+        expect(parenPair("a (b (c) d) e", 6)).toEqual([5, 7])
+        expect(parenPair("x (y) z", 0)).toEqual([2, 4])
+    })
+
+    test("ignores other bracket kinds and escaped parens", () => {
+        expect(parenPair("a [b] c", 3)).toBeNull()
+        expect(parenPair("\\(x\\)", 2)).toBeNull()
     })
 })
 

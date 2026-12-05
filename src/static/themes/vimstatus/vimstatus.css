@@ -18,11 +18,8 @@ html[data-tridactyl-field-mode="editorvisualline"] {
     --tridactyl-field-mode-color: #8839ef;
 }
 
-html[data-tridactyl-field-mode="editoroperator"] {
-    --tridactyl-field-mode-color: #df8e1d;
-}
-
-/* f/t/F/T/r wait for one captured character. */
+/* Pending states: the operator wait and the one-key f/t/r capture. */
+html[data-tridactyl-field-mode="editoroperator"],
 html[data-tridactyl-field-mode="editorchar"] {
     --tridactyl-field-mode-color: #df8e1d;
 }
@@ -120,11 +117,7 @@ html[data-tridactyl-field-mode]
     color: #ffffff !important;
 }
 
-.TridactylStatusIndicator.TridactylModeeditoroperator {
-    background: #df8e1d !important;
-    color: #111111 !important;
-}
-
+.TridactylStatusIndicator.TridactylModeeditoroperator,
 .TridactylStatusIndicator.TridactylModeeditorchar {
     background: #df8e1d !important;
     color: #111111 !important;

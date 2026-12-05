@@ -3,6 +3,7 @@ import {
     beginning_of_line,
     unix_word_rubout,
 } from "@src/lib/editor"
+import { inputCaret, inputSelectionEnds } from "@src/lib/editor_utils"
 
 test("beginning_of_line does not expose an intermediate selection", () => {
     const input = document.createElement("input")
@@ -49,4 +50,17 @@ test("unix_word_rubout uses letter boundaries", () => {
     input.setSelectionRange(input.value.length, input.value.length)
     backward_kill_word(input)
     expect(input.value).toBe("")
+})
+
+test("inputCaret and inputSelectionEnds follow the selection direction", () => {
+    const input = document.createElement("input")
+    input.value = "abcd"
+
+    input.setSelectionRange(1, 3, "backward")
+    expect(inputCaret(input)).toBe(1)
+    expect(inputSelectionEnds(input)).toEqual({ anchor: 3, focus: 1 })
+
+    input.setSelectionRange(1, 3, "forward")
+    expect(inputCaret(input)).toBe(3)
+    expect(inputSelectionEnds(input)).toEqual({ anchor: 1, focus: 3 })
 })
