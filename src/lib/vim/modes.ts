@@ -22,6 +22,9 @@ export const isEditorFieldMode = (mode: string): boolean =>
 /** The command that leaves operator-pending mode and clears its state. */
 export const editorOperatorCancelCommand = "text.operator_cancel"
 
+/** The command that leaves one-character capture mode. */
+export const editorCharCancelCommand = "text.vim_char_cancel"
+
 const editorModifierKeys = new Set([
     "Control",
     "Meta",

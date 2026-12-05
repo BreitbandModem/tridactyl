@@ -17,11 +17,11 @@ what is open at wrap-up (§11).
 | Piece | Size | Role |
 |---|---|---|
 | `src/lib/editor.ts` | 600 lines | The legacy readline command surface plus one re-export block for the Vim commands; no new Vim implementation lives here |
-| `src/lib/vim/` | 3,312 lines | The opt-in Vim layer: command modules (`search`, `find`, `indent`, `visual`, `operator`, `motion`, `edit`, `put`, `yank`, `history`, `modes`) and its support modules (`caret`, `text`, `dom`) |
-| `src/lib/vim/modes.ts` | 149 lines | Field-mode list, status-ring logic, default mode maps |
+| `src/lib/vim/` | 3,422 lines | The opt-in Vim layer: command modules (`search`, `find`, `indent`, `visual`, `operator`, `motion`, `edit`, `put`, `yank`, `history`, `commands`, `modes`) and its support modules (`caret`, `text`, `dom`) |
+| `src/lib/vim/modes.ts` | 183 lines | Field-mode list, status-ring logic, key policy, default mode maps |
 | `src/lib/config.ts` | +17 lines | Imports the default maps from `vim/modes.ts` and declares the mode-map settings |
-| `src/content/editor.ts` | 129 lines | Command proxy: focus routing, unnamed register, mode transitions as data |
-| `src/parsers/editorcharmode.ts` | 55 lines | The one-key capture mode for f/t/F/T/r |
+| `src/content/editor.ts` | 76 lines | Command proxy: focus routing, unnamed register, command metadata lookup, mode transitions |
+| `src/parsers/editormodes.ts` | 119 lines | Editor-mode parsers, one-key capture, mode-exit cleanup |
 | `contrib/vim-edit.rc` | 111 lines | Opt-in binds: input mode, editor modes, colourscheme, site tweaks |
 | `e2e_tests/*.local.test.ts` | 50 suites, 221 tests | The behavior net for all of the above |
 
@@ -509,6 +509,17 @@ Each step is independently shippable and leaves the local suite green.
    different editor is discarded. The new dead-end case and the key
    classification are pinned in `editor_mode_recovery` and
    `vim/modes.test.ts`.
+22. **Transient editor state and command metadata fully left core:
+   landed.** The `commandMeta` table moved from `content/editor.ts`
+   into `vim/commands.ts`; the proxy now only applies the metadata.
+   The one-character capture parser moved from
+   `parsers/editorcharmode.ts` into `parsers/editormodes.ts`, sharing
+   the editor key policy and the `text.vim_char_cancel` constant in
+   `vim/modes.ts`. Mode changes now clear transient state explicitly:
+   leaving `editoroperator` cancels the pending operator unless it is
+   handing over to the character capture for `dfx`/`ctx`, and leaving
+   `editorchar` clears the armed command. The hand-over and cleanup
+   paths are pinned in `editormodes.test.ts` and `operator.test.ts`.
 
 ## 7. Risks and open questions
 
@@ -591,10 +602,11 @@ and core config/content files only reference the Vim layer.**
   `inputSelectionEnds`), `vim/text.ts` (pure string functions), and
   `vim/dom.ts` (block model and page delegation).
 - Mode wiring: `config.ts` references the default maps from
-  `vim/modes.ts`; the proxy's transition tables are in
-  `src/content/editor.ts`; the editor-mode parsers and dead-end
-  operator cancellation are in `src/parsers/editormodes.ts`; the
-  one-key capture is `src/parsers/editorcharmode.ts`.
+  `vim/modes.ts`; the command metadata table lives in
+  `vim/commands.ts` and the proxy only applies it; the editor-mode
+  parsers, one-key capture and mode-exit cleanup are in
+  `src/parsers/editormodes.ts`; `content/editor.ts` subscribes to mode
+  changes to clear transient state.
 - User-facing binds: `contrib/vim-edit.rc` — motions, f/t/r, search,
   indent, operators, o/O, visual-mode entries, the colourscheme and
   site tweaks. Source it directly; the old `tridactylrc` shim was
