@@ -342,6 +342,21 @@ Each step is independently shippable and leaves the local suite green.
    Reproduced and pinned in vim_motions with a host-anchored selection;
    the PM sandbox (with a Jira-style backtick input rule added) still
    behaves identically for ordinary carets.
+12. **c leaves the caret where the changed text began: landed.** Slack's
+   editor deletes through its own model, then drops the emptied code
+   span, merges its neighbors and lands the caret at the END of that
+   merged run - the end of the line for one span, just before the next
+   span for two, as reported. Vim instead defines the position: the
+   start of the changed text. c now captures the selection start as a
+   block-local point before deleting (everything before it survives the
+   deletion, so the offset stays valid) and, one page turn after the
+   edit completes, puts the caret back only when the page left it
+   elsewhere - editors that place it correctly, such as ProseMirror,
+   never see an extra selection write. Pinned in editor_change_caret
+   against a fixture whose Backspace handler misplaces the caret
+   exactly like Slack's, for operator c (both span layouts), visual c,
+   and the typed replacement landing at the caret. C (delete to line
+   end) keeps its own path and is not covered yet.
 
 ## 7. Risks and open questions
 

@@ -51,6 +51,7 @@ import {
     blockMotionTarget,
     blockPointToDom,
     blockWordStartTarget,
+    BlockPoint,
     buildBlockText,
     caretBlock,
     deleteRichSelection,
@@ -1261,8 +1262,60 @@ export function visual_line_deselect(e: HTMLElement): boolean {
     })
 }
 
-/** Delete a characterwise selection before returning to insert mode. */
-export const visual_change = visual_delete
+/** Delete a characterwise selection before returning to insert mode,
+ * with the caret where the changed text began, as in Vim. */
+export function visual_change(e: HTMLElement): boolean | Promise<boolean> {
+    if (!e) return false
+    const point = e.isContentEditable ? rangeStartPoint(e) : null
+    const deletion = visual_delete(e)
+    if (point) keepChangeCaret(e, point, deletion)
+    return deletion
+}
+
+/** The start of the selected range as a block-local point that survives
+ * the deletion about to happen: everything before it is untouched, so
+ * the same offset still names the change's start afterwards. */
+function rangeStartPoint(e: HTMLElement): BlockPoint | null {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.rangeCount) return null
+    const range = selection.getRangeAt(0)
+    const block = editorBlocks(e).find(
+        candidate => candidate === range.startContainer ||
+            candidate.contains(range.startContainer))
+    if (!block) return null
+    const model = buildBlockText(block, {
+        node: range.startContainer,
+        offset: range.startOffset,
+    })
+    if (model.caretTextOffset < 0) return null
+    return { block, offset: model.caretTextOffset }
+}
+
+/** Vim puts the caret where the changed text began, whatever the page's
+ * own delete handler did with it: Slack's editor removes the emptied
+ * code span, merges its neighbors and lands the caret after them - the
+ * end of the line for one span, just before the next span for two.
+ * After the edit completes, put the caret back only when the page left
+ * it elsewhere, so editors that place it correctly, such as
+ * ProseMirror, never see an extra selection write. */
+function keepChangeCaret(
+    e: HTMLElement,
+    point: BlockPoint,
+    deletion: boolean | Promise<boolean>,
+) {
+    const restore = () => {
+        // One more page turn: the page may re-render after deleting.
+        setTimeout(() => {
+            if (!e.isConnected || !e.contains(point.block)) return
+            const caret = blockCaret(e)
+            if (caret?.block === point.block && caret.textOffset === point.offset) return
+            setBlockCaret(e, point)
+        }, 0)
+    }
+    if (deletion && typeof (deletion as Promise<boolean>).then === "function")
+        void (deletion as Promise<boolean>).then(restore, restore)
+    else restore()
+}
 
 /** Keep the selected rich-text block in place so replacement text stays in it. */
 export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
@@ -1975,10 +2028,13 @@ export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | Yan
         editorOperators.delete(e)
         return { operator: "y", text, linewise: false }
     }
-    if (!visual_delete(e)) {
+    const changePoint = operator === "c" && selection ? rangeStartPoint(e) : null
+    const deletion = visual_delete(e)
+    if (!deletion) {
         editorOperators.delete(e)
         return null
     }
+    if (changePoint) keepChangeCaret(e, changePoint, deletion)
     editorOperators.delete(e)
     return operator
 }
