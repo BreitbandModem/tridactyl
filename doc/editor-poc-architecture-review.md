@@ -394,6 +394,23 @@ Each step is independently shippable and leaves the local suite green.
    substring, not with Vim's word boundaries, and `ib`/`ab` take the
    nearest of (), {} or [] - a deliberate superset of Vim's parens-only
    ib/ab. The docstrings now say so.
+14. **Review-driven simplification: landed.** (a) `searchEditor` reuses
+   the whole-editor `editorText`/`globalOffset` model instead of its own
+   block join and inverse mapper; `blockCaretAt` now also serves range
+   starts and arbitrary points. (b) Editor mode lists live once in
+   `state_content.ts` (`editorFieldModes`, `isEditorFieldMode`), so the
+   display code and the controller cannot drift apart again. (c) The
+   proxy's six command tables became one `commandMeta` record
+   (enter/exit/arms/register/yank/pageSearch). (d) One
+   `inputCaret`/`inputSelectionEnds` replaces twenty textarea
+   selection-direction dances; `lineSelectionBounds` makes clamping and
+   the anchor-vs-topmost choice explicit; `parenPair`/`bracketPair`
+   share one scanner; `searchWrapIndex` reads with early returns.
+   (e) `editor_dom` gained jsdom tests for the caret/offset model, and
+   `editor_text`'s tests grew to cover line bounds, visible ends, word
+   bounds, cw, paragraphs, half-page line moves and `%`. (f) The six
+   touched e2e suites share `editor_fixture.ts` (page server, common
+   bindings, navigation) instead of thirty-line copies.
 
 ## 7. Risks and open questions
 

@@ -1,8 +1,7 @@
-import { createServer } from "http"
-import { AddressInfo } from "net"
 import { By, Key } from "selenium-webdriver"
 import { Driver } from "selenium-webdriver/firefox"
 import { getDriver, quitDrivers } from "./utils"
+import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -11,44 +10,33 @@ jest.setTimeout(35000)
 // five capture one key in the editorchar mode, which Escape or any
 // non-character key cancels.
 
-const server = createServer((_request, response) => {
-    response.setHeader("Content-Type", "text/html")
-    response.end(`<!doctype html>
+const pages = new EditorPages({
+    "/": `<!doctype html>
         <div contenteditable="true" id="rich">
             <p id="line">alpha Beta gamma</p>
             <p><strong id="strong">bold</strong> tail</p>
             <p id="broken">one two<br>three four</p>
             <p id="hard">ab<br>cd</p>
         </div>
-        <textarea id="plain"></textarea>`)
+        <textarea id="plain"></textarea>`,
 })
 
-beforeAll(async () => {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-})
-afterAll(async () => {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-})
+beforeAll(() => pages.listen())
+afterAll(() => pages.close())
 afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, id: string) {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "f", "text.vim_find")
-            await tri.config.set("inputmaps", "t", "text.vim_till")
-            await tri.config.set("inputmaps", "F", "text.vim_find_backward")
-            await tri.config.set("inputmaps", "T", "text.vim_till_backward")
-            await tri.config.set("inputmaps", ";", "text.vim_find_repeat")
-            await tri.config.set("inputmaps", ",", "text.vim_find_repeat_reverse")
-            await tri.config.set("inputmaps", "r", "text.vim_replace")
-            await tri.config.set("inputmaps", "h", "text.backward_char")
-            await tri.config.set("inputmodeblockunmapped", "true")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id(id)).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+    await setEditorConfig(driver, {
+        f: "text.vim_find",
+        t: "text.vim_till",
+        F: "text.vim_find_backward",
+        T: "text.vim_till_backward",
+        ";": "text.vim_find_repeat",
+        ",": "text.vim_find_repeat_reverse",
+        r: "text.vim_replace",
+        h: "text.backward_char",
+    }, { inputmodeblockunmapped: "true" })
+    await openEditorPage(driver, pages.url("/"), id)
 }
 
 const focus = (driver: Driver) => driver.executeScript<[string, number]>(`

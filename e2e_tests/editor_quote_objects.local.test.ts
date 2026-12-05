@@ -1,8 +1,7 @@
-import { createServer } from "http"
-import { AddressInfo } from "net"
-import { By, Key } from "selenium-webdriver"
+import { By } from "selenium-webdriver"
 import { Driver } from "selenium-webdriver/firefox"
 import { getDriver, quitDrivers } from "./utils"
+import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -10,33 +9,22 @@ jest.setTimeout(35000)
 // Jira-style curly ‘’ as their open and close, and i`/a` do the same for
 // backticks, which have no curly variants. Escaped quotes never pair.
 
-const server = createServer((request, response) => {
-    response.setHeader("Content-Type", "text/html; charset=utf-8")
-    const markup = request.url === "/rich"
-        ? '<div contenteditable="true" id="editor"><p>keep \'old\' tail</p><p>say <strong>\'bold </strong><em>and italic\'</em> done</p><p>code `x = 1` here</p><p>say ‘curly single’ done</p><p>see <code id="cs">let x = 1</code> now</p><p>adf <span class="code" spellcheck="false" id="csa">let y = 2</span> end</p></div>'
-        : '<textarea id="editor"></textarea>'
-    response.end(`<!doctype html>${markup}`)
+const pages = new EditorPages({
+    "/rich": '<div contenteditable="true" id="editor"><p>keep \'old\' tail</p><p>say <strong>\'bold </strong><em>and italic\'</em> done</p><p>code `x = 1` here</p><p>say ‘curly single’ done</p><p>see <code id="cs">let x = 1</code> now</p><p>adf <span class="code" spellcheck="false" id="csa">let y = 2</span> end</p></div>',
+    "/plain": '<textarea id="editor"></textarea>',
 })
-beforeAll(async () => {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-})
-afterAll(async () => {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-})
+
+beforeAll(() => pages.listen())
+afterAll(() => pages.close())
 afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, path: string) {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "v", "mode editorvisual")
-            await tri.config.set("inputmaps", "c", "text.operator_start c")
-            await tri.config.set("inputmaps", "d", "text.operator_start d")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/${path}`)
-    await driver.findElement(By.id("editor")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+    await setEditorConfig(driver, {
+        v: "mode editorvisual",
+        c: "text.operator_start c",
+        d: "text.operator_start d",
+    })
+    await openEditorPage(driver, pages.url(`/${path}`), "editor")
 }
 
 const selectedText = (driver: Driver) => driver.executeScript<string>(
