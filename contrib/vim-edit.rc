@@ -1,0 +1,110 @@
+# Opt-in Vim-like editor POC for this checkout.
+# Source it from your own tridactylrc, or directly with the native messenger:
+# :source /home/matthias/git/tridactyl/contrib/vim-edit.rc
+# Commands here persist in Tridactyl's user config after sourcing.
+
+# gi focuses a field in input (the editor-navigation mode).
+set gimode nextinput
+set inputmodeblockunmapped true
+
+# Clicking a field enters insert; Escape keeps it focused and enters input.
+# A second Escape leaves the field for Tridactyl normal mode.
+bind --mode=insert <Escape> mode input
+bind --mode=input <Escape> composite unfocus | mode normal
+bind --mode=input i mode insert
+bind --mode=input I composite text.vim_motion line_first_nonblank ; mode insert
+bind --mode=input A composite text.vim_motion line_end ; mode insert
+
+# Vim-style caret motions in input mode.
+bind --mode=input h text.backward_char
+bind --mode=input j text.next_line
+bind --mode=input k text.previous_line
+bind --mode=input l text.forward_char
+bind --mode=input w text.vim_forward_word
+bind --mode=input b text.vim_backward_word
+bind --mode=input e text.vim_motion word_end
+bind --mode=input E text.vim_motion big_word_end
+bind --mode=input ge text.vim_motion backward_word_end
+bind --mode=input gE text.vim_motion backward_big_word_end
+bind --mode=input 0 text.vim_motion line_start
+bind --mode=input ^ text.vim_motion line_first_nonblank
+bind --mode=input $ text.vim_motion line_end
+bind --mode=input % text.vim_motion matching_bracket
+bind --mode=input { text.vim_motion previous_paragraph
+bind --mode=input } text.vim_motion next_paragraph
+# f/t/F/T jump to a character on the line; ; and , repeat or reverse.
+bind --mode=input f text.vim_find
+bind --mode=input t text.vim_till
+bind --mode=input F text.vim_find_backward
+bind --mode=input T text.vim_till_backward
+bind --mode=input ; text.vim_find_repeat
+bind --mode=input , text.vim_find_repeat_reverse
+# r replaces the character under the caret.
+bind --mode=input r text.vim_replace
+# / and ? prompt on the command line and select matches; n/N repeat them
+# in the same or the opposite direction; * and # search the word under
+# the caret. Searches wrap around and select the match.
+bind --mode=input / composite fillcmdline text.editor_search
+bind --mode=input ? composite fillcmdline text.editor_search_backward
+bind --mode=input n text.editor_search_next
+bind --mode=input N text.editor_search_previous
+bind --mode=input * text.editor_search_word_forward
+bind --mode=input # text.editor_search_word_backward
+# >> and << change the nesting of the list item under the caret through
+# the page's own Tab/Shift-Tab; outside lists they decline. Visual mode's
+# > and < do the same for every line the selection spans.
+bind --mode=input >> text.editor_indent
+bind --mode=input << text.editor_outdent
+bind --mode=input gg text.vim_motion document_start
+bind --mode=input G text.vim_motion document_end
+bind --mode=input <C-u> text.vim_motion half_page_up
+bind --mode=input <C-d> text.vim_motion half_page_down
+
+# Operator-pending d/c/y. Any key that cannot extend the operator
+# cancels it, as in Vim; Escape also cancels. The mode supplies w, b,
+# e/E, ge/gE, 0, ^, $, %, {, }, gg, G, C-u/C-d, d/c/y line doubling,
+# and the iw/aw/iW/aW/i(/a(/i"/a"/i'/a'/i`/a` objects.
+unbind --mode=input dw
+bind --mode=input d text.operator_start d
+bind --mode=input c text.operator_start c
+bind --mode=input y text.operator_start y
+bind --mode=input Y text.yank_to_line_end
+bind --mode=input p text.put_after
+bind --mode=input P text.put_before
+bind --mode=input x text.delete_under_caret
+bind --mode=input D text.delete_to_line_end
+# C is D plus insert mode; composite awaits the deletion, so the mode
+# switches only once the caret is where the replacement text goes.
+bind --mode=input C composite text.delete_to_line_end ; mode insert
+bind --mode=input o text.open_below
+bind --mode=input O text.open_above
+# Rich-text o/O and linewise p/P first give the page's editor its own Enter, so
+# editors such as Jira can open list items and headings. Pasting above the
+# first line of a context (first list item, first block) moves into the empty
+# line the page's Enter opens, so the paste lands there. If the page ignores
+# the Enter, native paragraph splitting is limited to direct blocks.
+# Multi-line linewise paste opens one page line per copied line.
+
+# v selects characters; V selects complete logical lines/paragraphs.
+# Their default maps include motions, o, text objects, d/x/c/p and visual y.
+# Leaving either mode deselects - the caret lands on the selection's end,
+# or its focus line's start for V - so keys like f stay free for other
+# binds, e.g. hint mode.
+bind --mode=input v mode editorvisual
+bind --mode=input V text.visual_line_start
+
+# Slack's formatting toolbar needs the composer focused. Open hints from visual
+# mode, then focusinput (gi) returns to the editor and input mode afterwards.
+bind --mode=editorvisual f composite hint ; focusinput
+bind --mode=editorvisualline f composite hint ; focusinput
+
+# Vim-like mode labels and colours for the mode indicator.
+colourscheme vimstatus
+
+# Native editor history. Firefox may reserve Ctrl+R for Reload, so disable it in the settings.
+bind --mode=input u text.undo
+bind --mode=input <C-r> text.redo
+
+# Jira Cloud uses its own Ctrl+Y handler; native execCommand redo misses it.
+# This synthetic page key works in the tested Jira editor but may be site-version-specific.
+bindurl ^https://[^/]*[.]atlassian[.]net/ --mode=input <C-r> keyfeed --page <C-y>
