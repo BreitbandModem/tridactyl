@@ -90,3 +90,50 @@ test("w and b move between word starts, without changing text", async () => {
     expect(await pos()).toBe(0)
     expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("one   two\nthree")
 })
+
+test("w and b recover from a caret a re-render re-anchored on the host", async () => {
+    const driver = await getDriver()
+    await openInput(driver)
+    await driver.findElement(By.id("rich")).click()
+    await driver.actions().sendKeys(Key.F8).perform()
+    const html = await driver.executeScript<string>('return document.getElementById("rich").innerHTML')
+    const pos = () => driver.executeScript<number>(`
+        const editor = document.getElementById("rich")
+        const selection = document.getSelection()
+        const node = selection.anchorNode, offset = selection.anchorOffset
+        selection.setBaseAndExtent(editor, 0, node, offset)
+        const position = selection.toString().length
+        selection.setBaseAndExtent(node, offset, node, offset)
+        return position
+    `)
+    // What a rich editor leaves behind after rewriting the DOM around
+    // the caret - Jira converting \`text\` into a code span does this:
+    // the selection on an element above every block, between children.
+    await driver.executeScript(`
+        const editor = document.getElementById("rich")
+        document.getSelection().setBaseAndExtent(editor, 1, editor, 1)
+        return true
+    `)
+    await driver.actions().sendKeys("w").perform()
+    expect(await pos()).toBe(7)
+    await driver.actions().sendKeys("b").perform()
+    expect(await pos()).toBe(4)
+    await driver.actions().sendKeys("b").perform()
+    expect(await pos()).toBe(0)
+    // The same before the first block and past the last one.
+    await driver.executeScript(`
+        const editor = document.getElementById("rich")
+        document.getSelection().setBaseAndExtent(editor, 0, editor, 0)
+        return true
+    `)
+    await driver.actions().sendKeys("w").perform()
+    expect(await pos()).toBe(4)
+    await driver.executeScript(`
+        const editor = document.getElementById("rich")
+        document.getSelection().setBaseAndExtent(editor, 2, editor, 2)
+        return true
+    `)
+    await driver.actions().sendKeys("b").perform()
+    expect(await pos()).toBe(4)
+    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(html)
+})

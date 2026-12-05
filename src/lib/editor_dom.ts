@@ -186,24 +186,54 @@ export function buildBlockText(
 }
 
 /** The leaf block containing the caret's focus, or null. */
-export function caretBlock(e: HTMLElement): HTMLElement | null {
+/** Where the caret is, as a DOM point a block's text walk can find.
+ * Rich editors rewrite the DOM around the caret when they apply their
+ * own formatting - Jira turns `text` into a code span - and the DOM
+ * selection can come back re-anchored on an element above every block,
+ * the host or a wrapper, at an offset between its children. No block's
+ * walk ever visits such an element, so map that offset onto the first
+ * block at or after it, or the last one before it; every other caret is
+ * passed through as it is. */
+function caretPoint(
+    e: HTMLElement,
+    blocks: HTMLElement[],
+): { node: Node; offset: number } | null {
     const selection = e.ownerDocument.getSelection()
     if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
-    const node = selection.focusNode === e
-        ? e.childNodes[selection.focusOffset] || e.childNodes[selection.focusOffset - 1]
-        : selection.focusNode
-    return editorBlocks(e).find(block => block === node || block.contains(node)) || null
+    const node = selection.focusNode
+    const offset = selection.focusOffset
+    if (blocks.some(block => block === node || block.contains(node)) ||
+        node.nodeType !== Node.ELEMENT_NODE)
+        return { node, offset }
+    const anchor = node as Element
+    const inside = (child: Node | undefined, last: boolean): HTMLElement | undefined => {
+        if (!child) return undefined
+        const found = blocks.filter(block => block === child || child.contains(block))
+        return last ? found[found.length - 1] : found[0]
+    }
+    const following = inside(anchor.childNodes[offset], false)
+    if (following) return { node: following, offset: 0 }
+    const preceding = inside(anchor.childNodes[offset - 1], true)
+    return preceding ? { node: preceding, offset: preceding.childNodes.length } : null
+}
+
+export function caretBlock(e: HTMLElement): HTMLElement | null {
+    const blocks = editorBlocks(e)
+    const point = caretPoint(e, blocks)
+    if (!point) return null
+    return blocks.find(block => block === point.node || block.contains(point.node)) || null
 }
 
 /** The caret as its block, that block's raw text and the offset within it. */
 export function blockCaret(e: HTMLElement): BlockCaretModel | null {
     const selection = e.ownerDocument.getSelection()
-    const block = caretBlock(e)
-    if (!block || !selection?.focusNode) return null
-    const model = buildBlockText(block, {
-        node: selection.focusNode,
-        offset: selection.focusOffset,
-    })
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+    const blocks = editorBlocks(e)
+    const point = caretPoint(e, blocks)
+    if (!point) return null
+    const block = blocks.find(b => b === point.node || b.contains(point.node))
+    if (!block) return null
+    const model = buildBlockText(block, point)
     if (model.caretTextOffset < 0) return null
     return {
         block,
