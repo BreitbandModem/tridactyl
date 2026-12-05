@@ -23,7 +23,7 @@ what is open at wrap-up (§11).
 | `src/content/editor.ts` | 129 lines | Command proxy: focus routing, unnamed register, mode transitions as data |
 | `src/parsers/editorcharmode.ts` | 55 lines | The one-key capture mode for f/t/F/T/r |
 | `contrib/vim-edit.rc` | 111 lines | Opt-in binds: input mode, editor modes, colourscheme, site tweaks |
-| `e2e_tests/*.local.test.ts` | 50 suites, 220 tests | The behavior net for all of the above |
+| `e2e_tests/*.local.test.ts` | 50 suites, 221 tests | The behavior net for all of the above |
 
 The original review measured `editor.ts` at ~1,660 lines before the module
 split (§6.4) — sizes above are current.
@@ -466,20 +466,6 @@ Each step is independently shippable and leaves the local suite green.
    moved from `tridactylrc` to `contrib/vim-edit.rc`; the old
    `tridactylrc` shim was later dropped (step 19). No behaviour change:
    unit tests and the editor sweep are green.
-20. **The command surface and support modules are fully split: landed.**
-   All remaining Vim implementation left `editor.ts`: normal-mode
-   motions now live in `vim/motion.ts`, delete/change in `vim/edit.ts`,
-   open-line and put in `vim/put.ts`, yanks in `vim/yank.ts`, native
-   history in `vim/history.ts`, the operator dispatcher in
-   `vim/operator.ts`, and visual put in `vim/visual.ts`. The support
-   modules moved under the Vim layer as `vim/caret.ts`, `vim/text.ts`
-   and `vim/dom.ts`. `editor.ts` is now the untouched legacy readline
-   file plus one re-export block; its six previously-modified commands
-   (`kill_word`, `backward_kill_word`, `forward_char`, `backward_char`,
-   `previous_line`, `next_line`) are back to their pre-Vim versions, and
-   the Vim rc/e2e bindings use new `text.vim_*` motions instead. The
-   rich-word fixes and their local suites are parked on
-   `park/rich-word-fixes`. The full editor/Vim e2e sweep is green.
 19. **Unrelated changes split out: landed.** The branch now contains only
    the Vim layer and its support. `editor_utils.ts` is back to upstream:
    its `setContentEditableValues` boundary fix was a core selection fix
@@ -495,6 +481,34 @@ Each step is independently shippable and leaves the local suite green.
    the POC checkpoint if it is wanted upstream. Unit suite: 975 tests;
    the legacy/rich-text and all `vim_*` e2e suites are green alongside the
    editor sweep.
+20. **The command surface and support modules are fully split: landed.**
+   All remaining Vim implementation left `editor.ts`: normal-mode
+   motions now live in `vim/motion.ts`, delete/change in `vim/edit.ts`,
+   open-line and put in `vim/put.ts`, yanks in `vim/yank.ts`, native
+   history in `vim/history.ts`, the operator dispatcher in
+   `vim/operator.ts`, and visual put in `vim/visual.ts`. The support
+   modules moved under the Vim layer as `vim/caret.ts`, `vim/text.ts`
+   and `vim/dom.ts`. `editor.ts` is now the untouched legacy readline
+   file plus one re-export block; its six previously-modified commands
+   (`kill_word`, `backward_kill_word`, `forward_char`, `backward_char`,
+   `previous_line`, `next_line`) are back to their pre-Vim versions, and
+   the Vim rc/e2e bindings use new `text.vim_*` motions instead. The
+   rich-word fixes and their local suites are parked on
+   `park/rich-word-fixes`. The full editor/Vim e2e sweep is green.
+21. **Editor-mode policy left the content controller: landed.** The
+   `blockUnmapped` boolean and the `text.operator_cancel` special case
+   in `controller_content.ts` moved into
+   `src/parsers/editormodes.ts`, which wraps the generic parser for
+   the input, visual and operator modes. The controller now only acts
+   on `response.isMatch`, matching the existing `editorchar`, `gobble`
+   and `nmode` parsers. Operator-pending now cancels on every dead-end
+   key, not just printable/editing keys: blocked keys are consumed,
+   while navigation keys such as arrows cancel and still reach the
+   page. The pending operator is a single object now, since the mode is
+   global, instead of a `WeakMap`; stale state for a removed or
+   different editor is discarded. The new dead-end case and the key
+   classification are pinned in `editor_mode_recovery` and
+   `vim/modes.test.ts`.
 
 ## 7. Risks and open questions
 
@@ -541,7 +555,7 @@ code alone:
 3. Local e2e in batches — each test is a full Firefox round trip (~3 s),
    so run batches with `--runInBand` and a generous timeout:
    `node_modules/.bin/jest --silent --runInBand --runTestsByPath <files>`.
-   The full local editor net is 50 suites / 220 tests; run it as one
+   The full local editor net is 50 suites / 221 tests; run it as one
    `jest e2e_tests/editor_ e2e_tests/vim_ e2e_tests/input_block_unmapped
    --runInBand` batch (each test is a full Firefox round trip, so a
    generous timeout helps).
@@ -578,9 +592,9 @@ and core config/content files only reference the Vim layer.**
   `vim/dom.ts` (block model and page delegation).
 - Mode wiring: `config.ts` references the default maps from
   `vim/modes.ts`; the proxy's transition tables are in
-  `src/content/editor.ts`; the mode parsers and dead-end operator
-  cancellation are in `src/content/controller_content.ts`; the one-key
-  capture is `src/parsers/editorcharmode.ts`.
+  `src/content/editor.ts`; the editor-mode parsers and dead-end
+  operator cancellation are in `src/parsers/editormodes.ts`; the
+  one-key capture is `src/parsers/editorcharmode.ts`.
 - User-facing binds: `contrib/vim-edit.rc` — motions, f/t/r, search,
   indent, operators, o/O, visual-mode entries, the colourscheme and
   site tweaks. Source it directly; the old `tridactylrc` shim was

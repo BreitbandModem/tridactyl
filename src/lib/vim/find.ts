@@ -131,9 +131,9 @@ export function vim_char_apply(
 /** Forget an armed character command: Escape or a non-character key.
  * Cancels a pending operator too: d f Escape must leave neither the
  * capture nor the operator armed. */
-export function vim_char_cancel(e?: HTMLElement): boolean {
+export function vim_char_cancel(_e?: HTMLElement): boolean {
     pendingCharKind = null
-    if (e) cancelOperator(e)
+    cancelOperator()
     return true
 }
 

@@ -30,22 +30,30 @@ import {
 import { change_line, delete_line } from "@src/lib/vim/edit"
 import { yankWholeLine } from "@src/lib/vim/yank"
 
-/** The pending d/c/y operator per editor. */
-const editorOperators = new WeakMap<HTMLElement, "d" | "c" | "y">()
+/** Only one editor can be operator-pending at a time: the content
+ * state's mode is global, so a single pending operator is enough. */
+let pending: { element: HTMLElement; operator: "d" | "c" | "y" } | null = null
 
 /** Remember a pending operator for an editor. */
 export function startOperator(e: HTMLElement, operator: "d" | "c" | "y") {
-    editorOperators.set(e, operator)
+    pending = { element: e, operator }
 }
 
-/** The pending operator, or null when none is armed. */
+/** The pending operator for this editor, or null when none is armed.
+ * Stale state for a removed or no-longer-focused editor is discarded. */
 export function pendingOperator(e: HTMLElement): "d" | "c" | "y" | null {
-    return editorOperators.get(e) || null
+    if (!pending) return null
+    if (pending.element !== e || !pending.element.isConnected) {
+        pending = null
+        return null
+    }
+    return pending.operator
 }
 
-/** Forget a pending operator without editing the field. */
-export function cancelOperator(e: HTMLElement) {
-    editorOperators.delete(e)
+/** Forget a pending operator without editing the field. Without an
+ * element, clear whatever is pending; with one, clear only its own. */
+export function cancelOperator(e?: HTMLElement) {
+    if (!e || pending?.element === e) pending = null
 }
 
 export interface YankResult {
@@ -96,8 +104,8 @@ export function operator_start(e: HTMLElement, operator?: string): boolean {
 }
 
 /** Cancel a pending operator without editing the field. */
-export function operator_cancel(e: HTMLElement): boolean {
-    if (e) cancelOperator(e)
+export function operator_cancel(_e: HTMLElement): boolean {
+    cancelOperator()
     return true
 }
 
