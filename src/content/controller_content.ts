@@ -1,5 +1,5 @@
 import { isTextEditable, activeElement } from "@src/lib/dom"
-import { contentState, ModeName } from "@src/content/state_content"
+import { contentState, ModeName, isEditorFieldMode } from "@src/content/state_content"
 import Logger from "@src/lib/logging"
 import * as controller from "@src/lib/controller"
 import {
@@ -237,11 +237,7 @@ function* ParserController() {
                     currentMode !== "nmode" &&
                     currentMode !== "ignore" &&
                     currentMode !== "hint" &&
-                    currentMode !== "input" &&
-                    currentMode !== "editorvisual" &&
-                    currentMode !== "editorvisualline" &&
-                    currentMode !== "editoroperator" &&
-                    currentMode !== "editorchar"
+                    !isEditorFieldMode(currentMode)
                 ) {
                     if (textEditable) {
                         if (currentMode !== "insert") {
@@ -250,14 +246,7 @@ function* ParserController() {
                     } else if (currentMode === "insert") {
                         contentState.mode = "normal"
                     }
-                } else if (
-                    (currentMode === "input" ||
-                        currentMode === "editorvisual" ||
-                        currentMode === "editorvisualline" ||
-                        currentMode === "editoroperator" ||
-                        currentMode === "editorchar") &&
-                    !textEditable
-                ) {
+                } else if (isEditorFieldMode(currentMode) && !textEditable) {
                     contentState.mode = "normal"
                 }
 

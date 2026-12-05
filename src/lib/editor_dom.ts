@@ -185,23 +185,18 @@ export function buildBlockText(
     return { text, segments, caretTextOffset }
 }
 
-/** The leaf block containing the caret's focus, or null. */
-/** Where the caret is, as a DOM point a block's text walk can find.
- * Rich editors rewrite the DOM around the caret when they apply their
- * own formatting - Jira turns `text` into a code span - and the DOM
- * selection can come back re-anchored on an element above every block,
- * the host or a wrapper, at an offset between its children. No block's
- * walk ever visits such an element, so map that offset onto the first
- * block at or after it, or the last one before it; every other caret is
- * passed through as it is. */
-function caretPoint(
-    e: HTMLElement,
+/** A DOM point mapped onto the block model: the point unchanged when a
+ * block contains it, otherwise - rich editors rewrite the DOM around
+ * the caret when they apply their own formatting, and the selection can
+ * come back re-anchored on an element above every block, the host or a
+ * wrapper, at an offset between its children - the first block at or
+ * after that child offset, or the last one before it. No block's walk
+ * ever visits such an element itself. */
+function mapPoint(
     blocks: HTMLElement[],
+    node: Node,
+    offset: number,
 ): { node: Node; offset: number } | null {
-    const selection = e.ownerDocument.getSelection()
-    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
-    const node = selection.focusNode
-    const offset = selection.focusOffset
     if (blocks.some(block => block === node || block.contains(node)) ||
         node.nodeType !== Node.ELEMENT_NODE)
         return { node, offset }
@@ -217,6 +212,17 @@ function caretPoint(
     return preceding ? { node: preceding, offset: preceding.childNodes.length } : null
 }
 
+/** The selection's focus mapped onto the block model, when it is in e. */
+function caretPoint(
+    e: HTMLElement,
+    blocks: HTMLElement[],
+): { node: Node; offset: number } | null {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+    return mapPoint(blocks, selection.focusNode, selection.focusOffset)
+}
+
+/** The leaf block containing the caret's focus, or null. */
 export function caretBlock(e: HTMLElement): HTMLElement | null {
     const blocks = editorBlocks(e)
     const point = caretPoint(e, blocks)
@@ -224,12 +230,12 @@ export function caretBlock(e: HTMLElement): HTMLElement | null {
     return blocks.find(block => block === point.node || block.contains(point.node)) || null
 }
 
-/** The caret as its block, that block's raw text and the offset within it. */
-export function blockCaret(e: HTMLElement): BlockCaretModel | null {
-    const selection = e.ownerDocument.getSelection()
-    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+/** The caret model for an arbitrary DOM point in e: its block, that
+ * block's raw text and the point's offset within it. */
+export function blockCaretAt(e: HTMLElement, node: Node, offset: number): BlockCaretModel | null {
+    if (!e.contains(node)) return null
     const blocks = editorBlocks(e)
-    const point = caretPoint(e, blocks)
+    const point = mapPoint(blocks, node, offset)
     if (!point) return null
     const block = blocks.find(b => b === point.node || b.contains(point.node))
     if (!block) return null
@@ -239,9 +245,16 @@ export function blockCaret(e: HTMLElement): BlockCaretModel | null {
         block,
         text: model.text,
         textOffset: model.caretTextOffset,
-        focusNode: selection.focusNode,
-        focusOffset: selection.focusOffset,
+        focusNode: node,
+        focusOffset: offset,
     }
+}
+
+/** The caret as its block, that block's raw text and the offset within it. */
+export function blockCaret(e: HTMLElement): BlockCaretModel | null {
+    const selection = e.ownerDocument.getSelection()
+    if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
+    return blockCaretAt(e, selection.focusNode, selection.focusOffset)
 }
 
 /** DOM position for an offset in a block's raw text. */
@@ -277,36 +290,45 @@ export function setBlockCaret(e: HTMLElement, point: BlockPoint): boolean {
     return true
 }
 
+/** Raw text of the whole editor, block texts joined by newlines, and
+ * the block start offsets that map offsets back to blocks. */
+export interface EditorText {
+    text: string
+    blocks: HTMLElement[]
+    blockStarts: number[]
+}
+
 /**
  * Raw text of the whole editor, built from block texts joined by newlines.
  * One TreeWalker per block, no selection renders. Serves the few semantics
  * that span blocks (quote and paren pairs, %) which block-local text cannot
  * express. Offsets in this text map back to blocks via blockStarts.
  */
-export function editorTextModel(
-    e: HTMLElement,
-    model: BlockCaretModel,
-): { text: string; blocks: HTMLElement[]; blockStarts: number[]; caret: number } | null {
+export function editorText(e: HTMLElement): EditorText {
     const blocks = editorBlocks(e)
-    const index = blocks.indexOf(model.block)
-    if (index < 0) return null
     const blockStarts: number[] = []
     let text = ""
     for (const block of blocks) {
         blockStarts.push(text.length)
         text += buildBlockText(block).text + "\n"
     }
-    return {
-        text,
-        blocks,
-        blockStarts,
-        caret: blockStarts[index] + model.textOffset,
-    }
+    return { text, blocks, blockStarts }
+}
+
+/** The caret model extended with its offset in the whole-editor text. */
+export function editorTextModel(
+    e: HTMLElement,
+    model: BlockCaretModel,
+): EditorText & { caret: number } | null {
+    const global = editorText(e)
+    const index = global.blocks.indexOf(model.block)
+    if (index < 0) return null
+    return { ...global, caret: global.blockStarts[index] + model.textOffset }
 }
 
 /** Map an offset in the whole-editor raw text to a block-local point. */
 export function globalPoint(
-    global: { blocks: HTMLElement[]; blockStarts: number[] },
+    global: EditorText,
     offset: number,
 ): BlockPoint {
     let index = 0
@@ -319,9 +341,22 @@ export function globalPoint(
     return { block, offset: Math.max(0, Math.min(offset - global.blockStarts[index], text.length)) }
 }
 
+/** The offset in the whole-editor text of a DOM point in e. */
+export function globalOffset(
+    e: HTMLElement,
+    global: EditorText,
+    node: Node,
+    offset: number,
+): number | null {
+    const caret = blockCaretAt(e, node, offset)
+    if (!caret) return null
+    const index = global.blocks.indexOf(caret.block)
+    return index < 0 ? null : global.blockStarts[index] + caret.textOffset
+}
+
 /** DOM position for an offset in the whole-editor raw text. */
 export function globalPointToDom(
-    global: { blocks: HTMLElement[]; blockStarts: number[] },
+    global: EditorText,
     offset: number,
 ): [Node, number] {
     const point = globalPoint(global, offset)

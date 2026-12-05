@@ -1,8 +1,7 @@
-import { createServer } from "http"
-import { AddressInfo } from "net"
 import { By, Key } from "selenium-webdriver"
 import { Driver } from "selenium-webdriver/firefox"
 import { getDriver, quitDrivers } from "./utils"
+import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -11,34 +10,23 @@ jest.setTimeout(35000)
 // replaces the touched line units, and over selected whole lines a
 // charwise register makes the first unit its text and removes the rest.
 
-const server = createServer((request, response) => {
-    response.setHeader("Content-Type", "text/html")
-    const markup = request.url === "/only"
-        ? '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p></div><textarea id="plain"></textarea>'
-        : '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p><p>gamma delta</p><p>epsilon</p></div><textarea id="plain"></textarea>'
-    response.end(markup)
+const pages = new EditorPages({
+    "/": '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p><p>gamma delta</p><p>epsilon</p></div><textarea id="plain"></textarea>',
+    "/only": '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p></div><textarea id="plain"></textarea>',
 })
 
-beforeAll(async () => {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-})
-afterAll(async () => {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-})
+beforeAll(() => pages.listen())
+afterAll(() => pages.close())
 afterEach(quitDrivers)
 
 async function openEditor(driver: Driver, path = "/") {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "y", "text.operator_start y")
-            await tri.config.set("inputmaps", "Y", "text.yank_to_line_end")
-            await tri.config.set("inputmaps", "v", "mode editorvisual")
-            await tri.config.set("inputmaps", "V", "text.visual_line_start")
-            await tri.config.set("inputmodeblockunmapped", "true")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)
+    await setEditorConfig(driver, {
+        y: "text.operator_start y",
+        Y: "text.yank_to_line_end",
+        v: "mode editorvisual",
+        V: "text.visual_line_start",
+    }, { inputmodeblockunmapped: "true" })
+    await openEditorPage(driver, pages.url(path))
 }
 
 async function primeRegister(driver: Driver, linewise: boolean) {
