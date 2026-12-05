@@ -1,5 +1,6 @@
 import { isTextEditable, activeElement } from "@src/lib/dom"
-import { contentState, ModeName, isEditorFieldMode } from "@src/content/state_content"
+import { contentState, ModeName } from "@src/content/state_content"
+import { isEditorFieldMode } from "@src/lib/vim/modes"
 import Logger from "@src/lib/logging"
 import * as controller from "@src/lib/controller"
 import {
