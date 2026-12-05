@@ -1,7 +1,8 @@
 /** Vim's one-character motions and replacements: f/t/F/T, ; and ,, r,
  * and the dfx/ctx operator forms via the editorchar capture mode. */
 
-import { applyToElem, inputCaret } from "@src/lib/editor_utils"
+import { applyToElem } from "@src/lib/editor_utils"
+import { inputCaret } from "@src/lib/editor_caret"
 import { vimFindTarget } from "@src/lib/editor_text"
 import {
     blockCaret,
