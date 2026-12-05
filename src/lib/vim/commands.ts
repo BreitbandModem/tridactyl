@@ -82,6 +82,8 @@ export const vimCommands = {
     visual_around_word: visual.visual_around_word,
     visual_inside_big_word: visual.visual_inside_big_word,
     visual_around_big_word: visual.visual_around_big_word,
+    visual_inside_paragraph: visual.visual_inside_paragraph,
+    visual_around_paragraph: visual.visual_around_paragraph,
     visual_line_start: visual.visual_line_start,
     visual_line_next: visual.visual_line_next,
     visual_line_previous: visual.visual_line_previous,

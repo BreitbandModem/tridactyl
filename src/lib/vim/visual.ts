@@ -11,6 +11,7 @@ import {
     lineBounds,
     lineStarts,
     motionTarget,
+    paragraphBounds,
     parenPair,
     quotePair,
     vimMotions,
@@ -22,6 +23,7 @@ import {
     blockBoundary,
     blockCaret,
     blockCaretAt,
+    blockIsEmpty,
     blockMotionTarget,
     blockPointToDom,
     blockWordStartTarget,
@@ -34,6 +36,7 @@ import {
     lastEditorBlock,
     lineUnit,
     setBlockCaret,
+    topLevelBlocks,
     unitContentEnd,
     BlockPoint,
 } from "@src/lib/vim/dom"
@@ -332,6 +335,112 @@ export const visual_inside_big_word = (e: HTMLElement) =>
     visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, false, true, selected))
 export const visual_around_big_word = (e: HTMLElement) =>
     visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, true, true, selected))
+
+/** The top-level blocks ip/ap select in a rich editor. Each direct block
+ * is one Vim line: an empty block is a blank line, so consecutive empty
+ * blocks form the blank run around a paragraph. */
+function paragraphBlockSpan(e: HTMLElement, around: boolean): HTMLElement[] | null {
+    const blocks = topLevelBlocks(e)
+    const caret = caretBlock(e)
+    if (!caret) return null
+    const index = blocks.findIndex(block => block === caret || block.contains(caret))
+    if (index < 0) return null
+    const empty = blocks.map(blockIsEmpty)
+    let first = index
+    let last = index
+    while (first > 0 && empty[first - 1] === empty[index]) first--
+    while (last + 1 < blocks.length && empty[last + 1] === empty[index]) last++
+    if (around) {
+        if (empty[index]) {
+            // A blank run takes the paragraph after it, or before it at
+            // the end of the editor.
+            if (last + 1 < blocks.length) last++
+            else if (first > 0) first--
+        } else if (last + 1 < blocks.length && empty[last + 1]) {
+            while (last + 1 < blocks.length && empty[last + 1]) last++
+        } else if (first > 0 && empty[first - 1]) {
+            while (first > 0 && empty[first - 1]) first--
+        }
+    }
+    return blocks.slice(first, last + 1)
+}
+
+function selectParagraphContents(e: HTMLElement, blocks: HTMLElement[]): boolean {
+    const selection = e.ownerDocument.getSelection()
+    const first = blocks[0]
+    const last = blocks[blocks.length - 1]
+    if (!selection || !first || !last) return false
+    const [startNode, startOffset] = blockBoundary(first, false)
+    const [endNode, endOffset] = unitContentEnd(last)
+    if (!startNode || !endNode || !e.contains(startNode) || !e.contains(endNode))
+        return false
+    selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+    return true
+}
+
+function selectParagraphBlocks(e: HTMLElement, blocks: HTMLElement[]): boolean {
+    const first = blocks[0]
+    const last = blocks[blocks.length - 1]
+    // With no block children topLevelBlocks falls back to the editor
+    // itself; select inside it rather than deleting the whole editor.
+    if (first === e) return selectParagraphContents(e, blocks)
+    const selection = e.ownerDocument.getSelection()
+    const parent = first?.parentNode
+    if (!selection || !first || !last || !parent || last.parentNode !== parent) return false
+    const start = Array.prototype.indexOf.call(parent.childNodes, first)
+    const end = Array.prototype.indexOf.call(parent.childNodes, last)
+    if (start < 0 || end < start) return false
+    selection.setBaseAndExtent(parent, start, parent, end + 1)
+    return true
+}
+
+/** Select the current paragraph, without the blank lines around it. In
+ * a rich editor the paragraph is one top-level block (or one blank run),
+ * so its block survives an inner change. */
+export function visual_inside_paragraph(
+    e: HTMLElement,
+    excludeTrailingNewline = false,
+): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const blocks = paragraphBlockSpan(e, false)
+        if (!blocks) return false
+        return blockIsEmpty(blocks[0])
+            ? selectParagraphBlocks(e, blocks)
+            : selectParagraphContents(e, blocks)
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const bounds = paragraphBounds(input.value, inputCaret(input), false,
+            excludeTrailingNewline)
+        if (!bounds) return false
+        input.setSelectionRange(...bounds, "forward")
+        return true
+    })
+}
+
+/** Select the current paragraph together with its surrounding blank
+ * lines: the run after it, or the one before it at the end. */
+export function visual_around_paragraph(
+    e: HTMLElement,
+    excludeTrailingNewline = false,
+): boolean {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const blocks = paragraphBlockSpan(e, true)
+        return blocks ? selectParagraphBlocks(e, blocks) : false
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const bounds = paragraphBounds(input.value, inputCaret(input), true,
+            excludeTrailingNewline)
+        if (!bounds) return false
+        input.setSelectionRange(...bounds, "forward")
+        return true
+    })
+}
 
 export const lineSelections = new WeakMap<HTMLElement, { anchor: number; focus: number; reversed?: boolean }>()
 

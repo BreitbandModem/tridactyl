@@ -64,7 +64,7 @@ bind --mode=input <C-d> vim.motion half_page_down
 # Operator-pending d/c/y. Any key that cannot extend the operator
 # cancels it, as in Vim; Escape also cancels. The mode supplies w, b,
 # e/E, ge/gE, 0, ^, $, %, {, }, gg, G, C-u/C-d, d/c/y line doubling,
-# and the iw/aw/iW/aW/i(/a(/i"/a"/i'/a'/i`/a` objects.
+# and the iw/aw/iW/aW/ip/ap/i(/a(/i"/a"/i'/a'/i`/a` objects.
 unbind --mode=input dw
 bind --mode=input d vim.operator_start d
 bind --mode=input c vim.operator_start c

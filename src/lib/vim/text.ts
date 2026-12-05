@@ -199,6 +199,50 @@ export function textParagraphTarget(text: string, caret: number, direction: "for
     return starts.filter(start => start < currentStart).pop() ?? 0
 }
 
+/** Vim's ip/ap text-object range: the blank-line paragraph the caret is
+ * in, as whole lines. ip excludes neighbouring blank lines; ap includes
+ * the blank run after the paragraph, or the one before it at the end. */
+export function paragraphBounds(
+    text: string,
+    caret: number,
+    around: boolean,
+    excludeTrailingNewline = false,
+): TextPair | null {
+    const spans = textLineSpans(text)
+    const index = spans.findIndex(([start, end]) => caret >= start && caret <= end)
+    if (index < 0) return null
+    const blank = (i: number) => !text.slice(spans[i][0], spans[i][1]).trim()
+    const kind = blank(index)
+    let first = index
+    let last = index
+    while (first > 0 && blank(first - 1) === kind) first--
+    while (last + 1 < spans.length && blank(last + 1) === kind) last++
+    if (around) {
+        if (kind) {
+            // A blank run takes the paragraph after it, or before it at
+            // the end of the text.
+            if (last + 1 < spans.length && !blank(last + 1)) {
+                last++
+                while (last + 1 < spans.length && !blank(last + 1)) last++
+            } else if (first > 0 && !blank(first - 1)) {
+                first--
+                while (first > 0 && !blank(first - 1)) first--
+            }
+        } else {
+            // A paragraph takes the whole blank run after it, or before
+            // it at the end of the text.
+            if (last + 1 < spans.length) {
+                while (last + 1 < spans.length && blank(last + 1)) last++
+            } else {
+                while (first > 0 && blank(first - 1)) first--
+            }
+        }
+    }
+    return [spans[first][0], excludeTrailingNewline
+        ? spans[last][1]
+        : last + 1 < spans.length ? spans[last + 1][0] : text.length]
+}
+
 export function lineMoveTarget(text: string, caret: number, delta: number): number {
     const spans = textLineSpans(text)
     const index = spans.findIndex(([start, end]) => caret >= start && caret <= end)

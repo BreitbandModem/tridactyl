@@ -116,6 +116,8 @@ export const editorVisualMaps: Record<string, string> = {
         aw: "vim.visual_around_word",
         iW: "vim.visual_inside_big_word",
         aW: "vim.visual_around_big_word",
+        ip: "vim.visual_inside_paragraph",
+        ap: "vim.visual_around_paragraph",
         ">": "vim.visual_indent",
         "<": "vim.visual_outdent",
     }
@@ -181,5 +183,7 @@ export const editorOperatorMaps: Record<string, string> = {
         aw: "vim.operator_apply around_word",
         iW: "vim.operator_apply inside_big_word",
         aW: "vim.operator_apply around_big_word",
+        ip: "vim.operator_apply inside_paragraph",
+        ap: "vim.operator_apply around_paragraph",
         y: "vim.operator_apply line",
     }
