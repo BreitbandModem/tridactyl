@@ -3,7 +3,7 @@ import {
     blockCaretAt,
     editorText,
     globalOffset,
-} from "@src/lib/editor_dom"
+} from "@src/lib/vim/dom"
 
 function editor(markup: string): HTMLElement {
     document.body.innerHTML = `<div contenteditable="true" id="editor">${markup}</div>`

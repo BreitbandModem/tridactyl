@@ -1,12 +1,34 @@
-/** Operator state for the Vim editor layer: the pending d/c/y and the
- * shared finish step used by both motion and find operators. */
+/** Operator state for the Vim editor layer: the pending d/c/y, the
+ * dispatcher that applies it to a motion or text object, and the shared
+ * finish step used by both motion and find operators. */
 
+import { applyToElem } from "@src/lib/editor_utils"
+import {
+    changeWordTarget,
+    parenPair,
+    quotePair,
+    vimMotions,
+} from "@src/lib/vim/text"
+import { blockCaret, blockPointToDom } from "@src/lib/vim/dom"
 import {
     keepChangeCaret,
     rangeStartPoint,
+    singleQuotePair,
+    visualBackticks,
+    visual_around_big_word,
+    visual_around_brackets,
+    visual_around_word,
     visual_delete,
+    visual_inside_big_word,
+    visual_inside_brackets,
+    visual_inside_word,
+    visual_motion,
+    visualTextObject,
+    visualWord,
     visual_yank,
 } from "@src/lib/vim/visual"
+import { change_line, delete_line } from "@src/lib/vim/edit"
+import { yankWholeLine } from "@src/lib/vim/yank"
 
 /** The pending d/c/y operator per editor. */
 const editorOperators = new WeakMap<HTMLElement, "d" | "c" | "y">()
@@ -55,4 +77,121 @@ export function applyOperatorSelection(
     if (changePoint) keepChangeCaret(e, changePoint, deletion)
     cancelOperator(e)
     return operator
+}
+
+/** Begin an opt-in editor operator, completed by a motion or text object. */
+export function operator_start(e: HTMLElement, operator?: string): boolean {
+    if (!e || (operator !== "d" && operator !== "c" && operator !== "y")) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.anchorNode || !e.contains(selection.anchorNode) || !selection.isCollapsed)
+            return false
+    } else if (!applyToElem(e, input =>
+        (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) &&
+        input.selectionStart !== null && input.selectionStart === input.selectionEnd)) {
+        return false
+    }
+    startOperator(e, operator)
+    return true
+}
+
+/** Cancel a pending operator without editing the field. */
+export function operator_cancel(e: HTMLElement): boolean {
+    if (e) cancelOperator(e)
+    return true
+}
+
+function selectChangeWord(e: HTMLElement): boolean {
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const model = blockCaret(e)
+        if (!model) return false
+        const end = changeWordTarget(model.text, model.textOffset)
+        if (end === model.textOffset) return false
+        const [node, offset] = blockPointToDom(model.block, end)
+        if (!node || !e.contains(node)) return false
+        selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
+        return true
+    }
+    return applyToElem(e, input => {
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (input.selectionStart === null) return false
+        const start = input.selectionStart
+        const end = changeWordTarget(input.value, start)
+        if (end === start) return false
+        input.setSelectionRange(start, end)
+        return true
+    })
+}
+
+/** Motion and text-object selectors for the operator dispatcher. */
+const operatorMotions: Record<string, (e: HTMLElement) => boolean> = {
+    w: e => visualWord(e, "forward"),
+    b: e => visualWord(e, "backward"),
+    inside_parens: e => visualTextObject(e, parenPair, false),
+    around_parens: e => visualTextObject(e, parenPair, true),
+    inside_quotes: e => visualTextObject(e, quotePair, false),
+    around_quotes: e => visualTextObject(e, quotePair, true),
+    inside_single_quotes: e => visualTextObject(e, singleQuotePair, false),
+    around_single_quotes: e => visualTextObject(e, singleQuotePair, true),
+    inside_backticks: e => visualBackticks(e, false),
+    around_backticks: e => visualBackticks(e, true),
+    inside_brackets: visual_inside_brackets,
+    around_brackets: visual_around_brackets,
+    inside_word: visual_inside_word,
+    around_word: visual_around_word,
+    inside_big_word: visual_inside_big_word,
+    around_big_word: visual_around_big_word,
+}
+
+/** Apply the pending operator to a Vim motion or text object. */
+export function operator_apply(e: HTMLElement, motion?: string): "d" | "c" | YankResult | null {
+    const operator = e && pendingOperator(e)
+    if (!operator) return null
+    if (motion === "line") {
+        if (operator === "y") {
+            const text = yankWholeLine(e)
+            if (text === null) {
+                // The yank failed: consume the pending operator, as Vim
+                // cancels an operator whose motion fails.
+                cancelOperator(e)
+                return null
+            }
+            cancelOperator(e)
+            return { operator: "y", text, linewise: true }
+        }
+        if (operator === "d") {
+            cancelOperator(e)
+            return delete_line(e) ? "d" : null
+        }
+        if (operator === "c") {
+            cancelOperator(e)
+            // cc empties the line for replacement; the proxy switches to
+            // insert mode on the "c" result once the edit is done.
+            return change_line(e) ? "c" : null
+        }
+        cancelOperator(e)
+        return null
+    }
+    const selection = e.isContentEditable ? e.ownerDocument.getSelection() : null
+    const originalNode = selection?.anchorNode
+    const originalOffset = selection?.anchorOffset
+    const originalPosition = selection ? null : applyToElem(e, input => input.selectionStart)
+    // cw keeps trailing whitespace out of the selection, unlike dw.
+    const selected = operator === "c" && motion === "w"
+        ? selectChangeWord(e)
+        : motion ? operatorMotions[motion]?.(e) ??
+            (vimMotions.has(motion) ? visual_motion(e, motion) : false)
+        : false
+    if (!selected) {
+        cancelOperator(e)
+        return null
+    }
+    return applyOperatorSelection(e, operator, () => {
+        if (selection && originalNode)
+            selection.setBaseAndExtent(originalNode, originalOffset, originalNode, originalOffset)
+        else if (originalPosition !== null)
+            applyToElem(e, input => input.setSelectionRange(originalPosition, originalPosition))
+    })
 }

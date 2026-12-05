@@ -11,7 +11,7 @@ import {
     visibleLineEnd,
     vimFindTarget,
     wordTextBounds,
-} from "@src/lib/editor_text"
+} from "@src/lib/vim/text"
 
 describe("lineBounds", () => {
     test("returns the logical line around the caret", () => {

@@ -1,4 +1,4 @@
-import { inputCaret, inputSelectionEnds } from "@src/lib/editor_caret"
+import { inputCaret, inputSelectionEnds } from "@src/lib/vim/caret"
 
 test("inputCaret and inputSelectionEnds follow the selection direction", () => {
     const input = document.createElement("input")

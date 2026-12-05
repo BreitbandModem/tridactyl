@@ -1,5 +1,5 @@
-/** Caret helpers shared by the editor command surface and the Vim
- * layer: the selection's active end and its two ends in anchor order. */
+/** Caret helpers for the Vim editor layer: the selection's active end
+ * and its two ends in anchor order. */
 
 /** The caret position of an input or textarea: its selection's active
  * end, whichever direction the selection was made in. */

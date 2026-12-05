@@ -34,7 +34,7 @@ async function openEditor(driver: Driver, id: string) {
         ";": "text.vim_find_repeat",
         ",": "text.vim_find_repeat_reverse",
         r: "text.vim_replace",
-        h: "text.backward_char",
+        h: "text.vim_backward_char",
     }, { inputmodeblockunmapped: "true" })
     await openEditorPage(driver, pages.url("/"), id)
 }

@@ -18,8 +18,8 @@ test("h/l keep rich text intact without rescanning the editor on each key", asyn
         await driver.executeScript(`
             return (async () => {
                 await tri.config.set("imaps", "<F8>", "mode input")
-                await tri.config.set("inputmaps", "h", "text.backward_char")
-                await tri.config.set("inputmaps", "l", "text.forward_char")
+                await tri.config.set("inputmaps", "h", "text.vim_backward_char")
+                await tri.config.set("inputmaps", "l", "text.vim_forward_char")
             })()
         `)
         await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
