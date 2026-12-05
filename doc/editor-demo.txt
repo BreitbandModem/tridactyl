@@ -1,0 +1,104 @@
+TRIDACTYL — VIM EDITOR MODE DEMO
+Focus this field and stay in input mode (the mode label says INPUT).
+Everything here is disposable: u undoes, C-r redoes, reload to reset.
+Counts are not implemented: press w three times, because 3w does nothing.
+
+MOVE
+h j k l      one character / one line
+w b e ge     words; E and gE for big words
+0 ^ $        line start, first non-blank, line end
+gg G         top and bottom of the field
+C-u C-d      half a page up and down
+
+The quick brown fox jumps over the lazy dog.
+Pack my box with five dozen liquor jugs.
+How vexingly quick daft zebras jump!
+Sphinx of black quartz, judge my vow.
+     (this line has leading spaces: try 0, then ^)
+
+FIND AND REPLACE
+fe   jump onto the next e            ; repeats it, , reverses
+te   stop just before the next e     Fe and Te search backwards
+ri   replace the character under the caret with i
+
+Meet the next e: eleven eager elephants eat excellent elderberries.
+The 1 in this line is a typo: put the caret on it and press r, then i.
+
+OPERATORS
+d c y + w b e E ge gE 0 ^ $ % { } gg G C-u C-d
+dd cc yy   the whole line
+D deletes to the end of the line, C deletes and types
+Y copies from the caret to the end of the line
+x deletes one character        p / P paste after / before
+
+Delete this whole line with dd — u brings it back.
+Change this whole line with cc, type a replacement, then Escape.
+Yank this whole line with yy, move elsewhere, then p.
+Delete from the caret to the end of this line with D, or type over it with C.
+Copy from the caret to the end of this line with Y, then p.
+Delete one x at a time with x: x x x x x
+
+TEXT OBJECTS
+diw daw     a word              diW daW   a-hyphenated-big-word
+di( da(     (parentheses)       dib dab   any {bracket} or [bracket]
+di" da"     "double quotes"     di' da'   'single quotes'
+di` da`     `code spans` or literal backticks
+
+Put the caret inside the target, then press the object after d, c or y.
+Call(keep the inside, lose the outside) with di( or da(.
+Delete the word filler with diw, or take its trailing space with daw.
+Remove-one-hyphenated-identifier with diW, or all of it with daW.
+A JSON object {"name": "Ada", "role": "engineer"} and an array [one, two, three].
+One (paren) two {brace} three [square] — put the caret in each and try dib.
+Say "hello, double world" or 'hello, single world' — try di" and di'.
+Use `const answer = 42` and try di` in a rich editor.
+Put the caret on a bracket and press % to jump to its partner.
+
+SEARCH
+/pattern Enter    ?pattern Enter    n N    * # on the word under the caret
+
+banana is the word to hunt. banana appears here, and banana appears again.
+Put the caret on any banana and press * or #, then n and N.
+
+VISUAL MODE
+v selects characters, V selects whole lines. Move, then act.
+o swaps ends   d or x cuts   c changes   y copies   p replaces the selection
+> and < re-nest a list item (rich editors only)
+
+Select three words with v and w, then press d.
+Put the caret on this line, press V, then j j, then d to cut three lines.
+Select this sentence with v, extend with e, then press p after yy-ing something.
+
+INSERT, OPEN, LINES AND LISTS
+i inserts at the caret, I at the first non-blank, A at the end of the line.
+o opens a line below, O opens one above.
+>> and << re-nest the list item under the caret — rich editors only.
+
+- list item one
+  - nested item: put the caret here and press <<
+  - another nested item: outdent it first, then try >>
+- list item two
+
+Anything below is yours to destroy, paste over, or search through:
+alpha
+bravo
+charlie
+delta
+echo
+foxtrot
+golf
+hotel
+india
+juliett
+kilo
+lima
+mike
+november
+oscar
+papa
+quebec
+romeo
+sierra
+tango
+
+THE END — reload the page to get this text back.
