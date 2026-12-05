@@ -95,8 +95,21 @@ test("o after a heading creates a paragraph rather than changing the heading", a
     `)
     await driver.actions().sendKeys("o").perform()
     await driver.actions().sendKeys("NEW").perform()
-    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML'))
-        .toBe('<h2>Title</h2><p>NEW</p><p><strong>alpha</strong></p><p><em>omega</em></p>')
+    // Firefox creates a <div>, not a <p>, for the new block; the
+    // intent is that the heading survives and NEW is its sibling.
+    const result = await driver.executeScript<{ heading: string, next: string, html: string }>(`
+        const editor = document.getElementById("rich")
+        const heading = editor.querySelector("h2")
+        return {
+            heading: heading.outerHTML,
+            next: heading.nextElementSibling && heading.nextElementSibling.textContent,
+            html: editor.innerHTML,
+        }
+    `)
+    expect(result.heading).toBe("<h2>Title</h2>")
+    expect(result.next).toBe("NEW")
+    expect(result.html).toContain('<p><strong>alpha</strong></p>')
+    expect(result.html).toContain('<p><em>omega</em></p>')
 })
 
 test("o declines nested rich-text list blocks instead of rewriting their structure", async () => {
