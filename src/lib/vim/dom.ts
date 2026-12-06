@@ -536,21 +536,273 @@ export function blockMotionTarget(
     }
 }
 
-export function dispatchSyntheticKey(e: HTMLElement, key: string, shift = false): boolean {
-    const focus = e.ownerDocument.activeElement
-    const target = focus && (focus === e || e.contains(focus)) ? focus : e
-    const KeyboardEventCtor = e.ownerDocument.defaultView?.KeyboardEvent
-    if (!KeyboardEventCtor) return false
-    const event = new KeyboardEventCtor("keydown", {
-        key,
-        code: key,
+/** One key to dispatch synthetically. `key` is the DOM key value; the
+ * legacy fields are derived when omitted. */
+export interface SyntheticKey {
+    key: string
+    code?: string
+    keyCode?: number
+    which?: number
+    ctrlKey?: boolean
+    altKey?: boolean
+    shiftKey?: boolean
+    metaKey?: boolean
+    /** Override the keypress decision: printables send one by default. */
+    keypress?: boolean
+    /** Send a single event type instead of the full keydown/keyup pair. */
+    kind?: "keydown" | "keypress" | "keyup"
+}
+
+const namedKeyCodes: Record<string, number> = {
+    Backspace: 8,
+    Tab: 9,
+    Enter: 13,
+    Escape: 27,
+    " ": 32,
+    PageUp: 33,
+    PageDown: 34,
+    End: 35,
+    Home: 36,
+    ArrowLeft: 37,
+    ArrowUp: 38,
+    ArrowRight: 39,
+    ArrowDown: 40,
+    Delete: 46,
+}
+
+const namedKeyCodesOnMac: Record<string, number> = {
+    Home: 37,
+    End: 39,
+}
+
+function legacyKeyCode(key: string): number | undefined {
+    if (namedKeyCodes[key] !== undefined) {
+        // Docs' accessibility surface expects the legacy Home/End codes on
+        // macOS; the Vim-For-Docs recipe swaps them for the arrow codes.
+        return /Mac|iPod|iPhone|iPad/.test(navigator.platform)
+            ? namedKeyCodesOnMac[key] ?? namedKeyCodes[key]
+            : namedKeyCodes[key]
+    }
+    return key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined
+}
+
+function keyCodeName(key: string): string {
+    if (key.length !== 1) return key
+    if (/[a-z]/i.test(key)) return "Key" + key.toUpperCase()
+    if (/[0-9]/.test(key)) return "Digit" + key
+    if (key === " ") return "Space"
+    return key
+}
+
+/** Pick the element a synthetic key belongs to. The focused element wins,
+ * as it does for a real key; hidden editors whose document lost focus get
+ * it back first, because their handlers gate on document focus. */
+function syntheticKeyTarget(
+    e: HTMLElement,
+    override?: HTMLElement,
+): HTMLElement {
+    if (override) return override
+    const focus = e.ownerDocument.activeElement as HTMLElement | null
+    if (focus && (focus === e || e.contains(focus))) return focus
+    if (e.isContentEditable && typeof e.focus === "function") e.focus()
+    return e
+}
+
+type PageKeyDispatcher = (
+    target: HTMLElement,
+    type: string,
+    init: Record<string, unknown>,
+    keyCode: number | undefined,
+    which: number | undefined,
+) => boolean
+
+type PageInputDispatcher = (target: HTMLElement, text: string) => boolean
+
+const pageKeyDispatchers = new WeakMap<object, PageKeyDispatcher>()
+
+/** A key dispatcher compiled in the page's realm. A function created in the
+ * content realm is invisible to page listeners as far as its own keyCode and
+ * view properties are concerned; Vim-For-Docs's working Docs channel relies
+ * on page-realm events (see doc/editor-adapters/site-spikes.md §2f). */
+function pageKeyDispatcher(
+    win: Window & typeof globalThis,
+): PageKeyDispatcher | null {
+    const scope = (win as any).wrappedJSObject ?? win
+    const cached = pageKeyDispatchers.get(scope)
+    if (cached) return cached
+    const evalInPage = scope.eval
+    if (typeof evalInPage !== "function") return null
+    try {
+        const dispatcher = evalInPage(`(function (target, type, init, keyCode, which) {
+            init.view = window
+            const event = new KeyboardEvent(type, init)
+            try {
+                Object.defineProperties(event, {
+                    keyCode: { get: function () { return keyCode } },
+                    which: { get: function () { return which } },
+                })
+            } catch (e) {}
+            target.dispatchEvent(event)
+            return event.defaultPrevented
+        })`)
+        if (typeof dispatcher !== "function") return null
+        pageKeyDispatchers.set(scope, dispatcher)
+        return dispatcher
+    } catch (_) {
+        return null
+    }
+}
+
+const pageInputDispatchers = new WeakMap<object, PageInputDispatcher>()
+
+function pageInputDispatcher(
+    win: Window & typeof globalThis,
+): PageInputDispatcher | null {
+    const scope = (win as any).wrappedJSObject ?? win
+    const cached = pageInputDispatchers.get(scope)
+    if (cached) return cached
+    const evalInPage = scope.eval
+    if (typeof evalInPage !== "function") return null
+    try {
+        const dispatcher = evalInPage(`(function (target, text) {
+            const dataTransfer = new DataTransfer()
+            dataTransfer.setData("text/plain", text)
+            const event = new InputEvent("beforeinput", {
+                inputType: "insertReplacementText",
+                data: text,
+                dataTransfer: dataTransfer,
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+            })
+            target.dispatchEvent(event)
+            return event.defaultPrevented
+        })`)
+        if (typeof dispatcher !== "function") return null
+        pageInputDispatchers.set(scope, dispatcher)
+        return dispatcher
+    } catch (_) {
+        return null
+    }
+}
+
+function dispatchKeyLike(
+    win: Window & typeof globalThis,
+    target: HTMLElement,
+    type: string,
+    spec: SyntheticKey,
+    keyCode: number | undefined,
+    which: number | undefined,
+): boolean {
+    const dispatcher = pageKeyDispatcher(win)
+    if (dispatcher) {
+        try {
+            return dispatcher(target, type, {
+                key: spec.key,
+                code: spec.code ?? keyCodeName(spec.key),
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                ctrlKey: !!spec.ctrlKey,
+                altKey: !!spec.altKey,
+                shiftKey: !!spec.shiftKey,
+                metaKey: !!spec.metaKey,
+            }, keyCode, which)
+        } catch (_) {
+            // Fall through to the content-realm construction.
+        }
+    }
+    return !target.dispatchEvent(
+        syntheticKeyEvent(win, type, spec, keyCode, which),
+    )
+}
+
+function syntheticKeyEvent(
+    win: Window & typeof globalThis,
+    type: string,
+    spec: SyntheticKey,
+    keyCode: number | undefined,
+    which: number | undefined,
+): Event {
+    // The content script's own constructor, as Vim-For-Docs uses: a
+    // page-realm constructor reached through the Xray wrapper loses the
+    // legacy code patch and the page's view identity.
+    const KeyboardEventCtor = typeof KeyboardEvent !== "undefined"
+        ? KeyboardEvent
+        : win.KeyboardEvent
+    const event = new KeyboardEventCtor(type, {
+        key: spec.key,
+        code: spec.code ?? keyCodeName(spec.key),
+        keyCode,
+        which,
         bubbles: true,
         cancelable: true,
-        shiftKey: shift,
+        composed: true,
+        view: win,
+        ctrlKey: !!spec.ctrlKey,
+        altKey: !!spec.altKey,
+        shiftKey: !!spec.shiftKey,
+        metaKey: !!spec.metaKey,
     })
+    // Firefox ignores keyCode/which in the init dict and exposes them as
+    // getter-only prototype properties. Vim-For-Docs's Apache-2.0 recipe
+    // shadows them with own accessors; a failure here leaves the event
+    // constructible, just without legacy codes.
+    try {
+        Object.defineProperties(event, {
+            keyCode: { get: () => keyCode },
+            which: { get: () => which },
+        })
+    } catch (_) {}
+    return event
+}
+
+function modifierNames(spec: SyntheticKey): string[] {
+    const names: string[] = []
+    if (spec.ctrlKey) names.push("Control")
+    if (spec.altKey) names.push("Alt")
+    if (spec.metaKey) names.push("Meta")
+    if (spec.shiftKey) names.push("Shift")
+    return names
+}
+
+/** Dispatch a keydown/keyup pair, plus keypress for printables, with the
+ * legacy keyCode/which fields, the page's own realm and `view`, modifier
+ * keydowns, and focus discipline for hidden editors. Returns whether the
+ * page canceled the main keydown, exactly as before; callers that can read
+ * the page's effect should still verify it. */
+export function dispatchSyntheticKey(
+    e: HTMLElement,
+    key: string | SyntheticKey,
+    shift = false,
+    targetOverride?: HTMLElement,
+): boolean {
+    const spec: SyntheticKey = typeof key === "string"
+        ? { key, shiftKey: shift }
+        : { ...key }
+    const win = e.ownerDocument.defaultView
+    if (!win?.KeyboardEvent) return false
+    const target = syntheticKeyTarget(e, targetOverride)
+    const keyCode = spec.keyCode ?? legacyKeyCode(spec.key)
+    const which = spec.which ?? keyCode
+    const modifiers = modifierNames(spec)
+    const modifierSpec = (key: string): SyntheticKey => ({ key })
+    if (spec.kind) {
+        return dispatchKeyLike(win, target, spec.kind, spec, keyCode, which)
+    }
+    for (const name of modifiers)
+        dispatchKeyLike(win, target, "keydown", modifierSpec(name), undefined, undefined)
     // A canceling handler, such as Jira's editor, has taken responsibility for
     // the edit. Otherwise the page ignored it and the native path remains.
-    return !target.dispatchEvent(event)
+    const consumed = dispatchKeyLike(win, target, "keydown", spec, keyCode, which)
+    const printable = spec.key.length === 1 &&
+        !spec.ctrlKey && !spec.altKey && !spec.metaKey
+    if (spec.keypress ?? printable)
+        dispatchKeyLike(win, target, "keypress", spec, keyCode, which)
+    dispatchKeyLike(win, target, "keyup", spec, keyCode, which)
+    for (const name of modifiers.slice().reverse())
+        dispatchKeyLike(win, target, "keyup", modifierSpec(name), undefined, undefined)
+    return consumed
 }
 
 /** Ask pages that only follow the Level 2 `beforeinput` event, such as
@@ -563,15 +815,69 @@ export function dispatchSyntheticBeforeInput(
 ): boolean {
     const InputEventCtor = e.ownerDocument.defaultView?.InputEvent
     if (!InputEventCtor) return false
-    const focus = e.ownerDocument.activeElement
-    const target = focus && (focus === e || e.contains(focus)) ? focus : e
+    const target = syntheticKeyTarget(e)
     const event = new InputEventCtor("beforeinput", {
         inputType,
         bubbles: true,
         cancelable: true,
+        composed: true,
     })
     target.dispatchEvent(event)
     return event.defaultPrevented
+}
+
+/** Insert text through the accessibility input path used by editors such
+ * as Google Docs: a real DataTransfer on an `insertReplacementText`
+ * beforeinput, after focusing the mirror and letting it settle. Adapted
+ * from Vim-For-Docs (Apache-2.0). Returns whether the page took the edit
+ * or changed the editor DOM. */
+export async function dispatchSyntheticInsert(
+    e: HTMLElement,
+    text: string,
+    targetOverride?: HTMLElement,
+): Promise<boolean> {
+    const win = e.ownerDocument.defaultView
+    const InputEventCtor = typeof InputEvent !== "undefined"
+        ? InputEvent
+        : win?.InputEvent
+    if (!InputEventCtor) return false
+    const target = syntheticKeyTarget(e, targetOverride)
+    const html = e.innerHTML
+    const pageDispatcher = pageInputDispatcher(win)
+    if (pageDispatcher) {
+        try {
+            const prevented = pageDispatcher(target, text)
+            // Docs applies the insert asynchronously.
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+            return prevented || e.innerHTML !== html
+        } catch (_) {
+            // Fall through to the content-realm construction.
+        }
+    }
+    let event: InputEvent
+    try {
+        const DataTransferCtor = typeof DataTransfer !== "undefined"
+            ? DataTransfer
+            : win.DataTransfer
+        const dataTransfer = DataTransferCtor ? new DataTransferCtor() : undefined
+        dataTransfer?.setData("text/plain", text)
+        event = new InputEventCtor("beforeinput", {
+            inputType: "insertReplacementText",
+            data: text,
+            dataTransfer,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+        })
+    } catch (_) {
+        // Event construction failed before any edit could have happened;
+        // callers may fall back to their own insertion path.
+        return false
+    }
+    target.dispatchEvent(event)
+    // Docs applies the insert asynchronously.
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    return event.defaultPrevented || e.innerHTML !== html
 }
 
 /**

@@ -17,6 +17,14 @@ import {
     unitContentEnd,
     unitIsEmpty,
 } from "@src/lib/vim/dom"
+import { siteInsertText, siteOpenLine } from "@src/lib/vim/sites"
+
+/** Insert through the site's write channel when it has one, otherwise the
+ * browser's native editing command. */
+function insertText(e: HTMLElement, text: string): boolean | Promise<boolean> {
+    const site = siteInsertText(e, text)
+    return site !== null ? site : e.ownerDocument.execCommand("insertText", false, text)
+}
 
 /** Replace whole line units with linewise register text: delete the
  * units page-first, then paste the register lines where they stood -
@@ -83,14 +91,11 @@ export async function putOverUnits(
     for (let i = 0; i < lines.length; i++) {
         if (i === 0) {
             if (lines[i]) {
-                if (!e.ownerDocument.execCommand("insertText", false, lines[i]))
-                    return false
+                if (!await insertText(e, lines[i])) return false
             } else if (!e.ownerDocument.execCommand("delete")) return false
         } else {
             if (!await openLine(e, false)) return false
-            if (lines[i] &&
-                !e.ownerDocument.execCommand("insertText", false, lines[i]))
-                return false
+            if (lines[i] && !await insertText(e, lines[i])) return false
         }
     }
     return true
@@ -108,6 +113,10 @@ export function selectUnitContent(e: HTMLElement, unit: HTMLElement) {
 function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
     if (!e) return false
     if (e.isContentEditable) {
+        // Key-only pages open the line at their own caret: Home/End then
+        // Enter. The DOM split cannot see their internal caret reliably.
+        const siteOpen = siteOpenLine(e, before)
+        if (siteOpen !== null) return siteOpen
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
         const original = [
@@ -229,8 +238,7 @@ async function putRichLinewise(e: HTMLElement, text: string, before: boolean): P
     if (!await openLine(e, before)) return false
     for (let i = 0; i < lines.length; i++) {
         if (i > 0 && !await openLine(e, false)) return false
-        if (lines[i] &&
-            !e.ownerDocument.execCommand("insertText", false, lines[i])) return false
+        if (lines[i] && !await insertText(e, lines[i])) return false
     }
     return true
 }
@@ -249,7 +257,7 @@ function put(e: HTMLElement, text?: string, linewise = false, before = false): b
             if (!selection.anchorNode || !e.contains(selection.anchorNode))
                 selection.setBaseAndExtent(node, offset, node, offset)
         }
-        return e.ownerDocument.execCommand("insertText", false, text)
+        return insertText(e, text)
     }
     return applyToElem(e, input => {
         if (!isTextInput(input)) return false

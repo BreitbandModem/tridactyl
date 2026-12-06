@@ -18,6 +18,7 @@ import {
     lineUnit,
     unitContentEnd,
 } from "@src/lib/vim/dom"
+import { siteDeleteLine } from "@src/lib/vim/sites"
 import { keepChangeCaret } from "@src/lib/vim/visual"
 
 export function delete_under_caret(e: HTMLElement): boolean | Promise<boolean> {
@@ -94,6 +95,10 @@ export function delete_line(e: HTMLElement): boolean | Promise<boolean> {
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        // Block editors delete the whole unit with their own Backspace after
+        // it has been cleared; a plain DOM deletion would leave an empty block.
+        const siteDeletion = siteDeleteLine(e)
+        if (siteDeletion !== null) return siteDeletion
         const block = caretBlock(e)
         if (!block) return false
         const unit = lineUnit(block)
