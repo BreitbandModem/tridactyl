@@ -16,13 +16,14 @@ import {
     vimWordTarget,
     wordEndTarget,
 } from "@src/lib/vim/text"
+import { isHTMLElement } from "@src/lib/editor_utils"
 
 export const blockSelector = "p,h1,h2,h3,h4,h5,h6,div,li,pre,blockquote"
 
 export function topLevelBlocks(e: HTMLElement): HTMLElement[] {
     const blocks = Array.from(e.children).filter(
         (child): child is HTMLElement =>
-            child instanceof HTMLElement && child.matches(blockSelector),
+            isHTMLElement(child) && child.matches(blockSelector),
     )
     return blocks.length ? blocks : [e]
 }
@@ -538,7 +539,9 @@ export function blockMotionTarget(
 export function dispatchSyntheticKey(e: HTMLElement, key: string, shift = false): boolean {
     const focus = e.ownerDocument.activeElement
     const target = focus && (focus === e || e.contains(focus)) ? focus : e
-    const event = new KeyboardEvent("keydown", {
+    const KeyboardEventCtor = e.ownerDocument.defaultView?.KeyboardEvent
+    if (!KeyboardEventCtor) return false
+    const event = new KeyboardEventCtor("keydown", {
         key,
         code: key,
         bubbles: true,
@@ -558,10 +561,11 @@ export function dispatchSyntheticBeforeInput(
     e: HTMLElement,
     inputType = "deleteContentBackward",
 ): boolean {
-    if (typeof InputEvent === "undefined") return false
+    const InputEventCtor = e.ownerDocument.defaultView?.InputEvent
+    if (!InputEventCtor) return false
     const focus = e.ownerDocument.activeElement
     const target = focus && (focus === e || e.contains(focus)) ? focus : e
-    const event = new InputEvent("beforeinput", {
+    const event = new InputEventCtor("beforeinput", {
         inputType,
         bubbles: true,
         cancelable: true,

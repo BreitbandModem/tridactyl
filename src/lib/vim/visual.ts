@@ -3,7 +3,7 @@
  * Re-exported by `editor.ts`, which keeps the `text.*` command surface
  * unchanged. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput, isHTMLElement } from "@src/lib/editor_utils"
 import { inputCaret, inputSelectionEnds } from "@src/lib/vim/caret"
 import {
     TextPair,
@@ -66,7 +66,7 @@ export function visual_motion(e: HTMLElement, motion?: string): boolean {
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const { anchor, focus } = inputSelectionEnds(input)
         const target = motionTarget(input.value, focus, motion)
@@ -89,7 +89,7 @@ function visualMove(e: HTMLElement, direction: "forward" | "backward", unit: "ch
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         const { selectionStart: start, selectionEnd: end, selectionDirection } = input
         if (start === null || end === null) return false
         const anchor = selectionDirection === "backward" ? end : start
@@ -121,7 +121,7 @@ export function visual_swap_ends(e: HTMLElement): boolean {
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         input.setSelectionRange(input.selectionStart, input.selectionEnd,
             input.selectionDirection === "backward" ? "forward" : "backward")
@@ -182,7 +182,7 @@ function visualTextRange(
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const selected = input.selectionStart !== input.selectionEnd
         const caret = inputCaret(input)
@@ -213,7 +213,7 @@ export const visual_around_single_quotes = (e: HTMLElement) => visualTextObject(
  * or the <span class="code"> that Atlassian's ADF renders its code
  * mark as - the delimiters have become the element itself. */
 function isCodeSpan(node: Node): node is HTMLElement {
-    return node instanceof HTMLElement &&
+    return isHTMLElement(node) &&
         (node.nodeName === "CODE" || node.nodeName === "TT" ||
             (node.nodeName === "SPAN" && node.classList.contains("code")))
 }
@@ -234,7 +234,7 @@ function caretBoundarySpan(node: Node, offset: number): HTMLElement | null {
         if (offset === length) candidates.push(node.nextSibling)
     }
     return candidates.find((candidate): candidate is HTMLElement =>
-        candidate instanceof HTMLElement && isCodeSpan(candidate)) || null
+        isHTMLElement(candidate) && isCodeSpan(candidate)) || null
 }
 
 /** The code span around the caret, if any: Jira and other rich editors
@@ -410,7 +410,7 @@ export function visual_inside_paragraph(
             : selectParagraphContents(e, blocks)
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null) return false
         const bounds = paragraphBounds(input.value, inputCaret(input), false,
             excludeTrailingNewline)
@@ -432,7 +432,7 @@ export function visual_around_paragraph(
         return blocks ? selectParagraphBlocks(e, blocks) : false
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null) return false
         const bounds = paragraphBounds(input.value, inputCaret(input), true,
             excludeTrailingNewline)
@@ -479,7 +479,7 @@ function renderLineSelection(e: HTMLElement): boolean {
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         const starts = lineStarts(input.value)
         const bounds = lineSelectionBounds(state, starts.length)
         input.setSelectionRange(
@@ -501,7 +501,7 @@ export function visual_line_start(e: HTMLElement): boolean {
         index = editorBlocks(e).indexOf(block)
     } else {
         index = applyToElem(e, input => {
-            if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return -1
+            if (!isTextInput(input)) return -1
             return lineStarts(input.value).findIndex((start, i, starts) =>
                 start <= input.selectionStart && (starts[i + 1] ?? Infinity) > input.selectionStart)
         })
@@ -568,7 +568,7 @@ export function visualWord(e: HTMLElement, direction: "forward" | "backward"): b
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const { anchor, focus } = inputSelectionEnds(input)
         const target = vimWordTarget(input.value, focus, direction)
@@ -592,7 +592,7 @@ export function visual_delete(e: HTMLElement): boolean | Promise<boolean> {
             () => e.ownerDocument.execCommand("insertText", false, ""))
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return false
         return input.ownerDocument.execCommand("insertText", false, "")
     })
@@ -613,7 +613,7 @@ export function visual_yank(e: HTMLElement): string | null {
         return text
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (!isTextInput(input)) return null
         if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return null
         const text = input.value.slice(input.selectionStart, input.selectionEnd) || null
         input.setSelectionRange(input.selectionStart, input.selectionStart)
@@ -632,7 +632,7 @@ export function visual_deselect(e: HTMLElement): boolean {
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null) return false
         const caret = inputCaret(input)
         input.setSelectionRange(caret, caret)
@@ -658,7 +658,7 @@ export function visual_line_deselect(e: HTMLElement): boolean {
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         const starts = lineStarts(input.value)
         const start = starts[lineSelectionBounds(state, starts.length).focus]
         if (start === undefined) return false
@@ -769,7 +769,7 @@ export function visual_line_yank(e: HTMLElement): string | null {
         return lines.join("")
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (!isTextInput(input)) return null
         if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return null
         const text = input.value.slice(input.selectionStart, input.selectionEnd).replace(/\n?$/, "\n")
         const starts = lineStarts(input.value)
@@ -805,7 +805,7 @@ export function visual_put(
             lineUnit(blocks[Math.max(first, last)]))
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return false
         if (!linewise) return input.ownerDocument.execCommand("insertText", false, text)
         // A linewise register replaces the lines the selection touches.
@@ -862,7 +862,7 @@ export function visual_line_put(
         })()
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         const starts = lineStarts(input.value)
         if (Math.min(state.anchor, state.focus) >= starts.length) return false
         const bounds = lineSelectionBounds(state, starts.length)

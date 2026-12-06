@@ -2,7 +2,7 @@
  * dispatcher that applies it to a motion or text object, and the shared
  * finish step used by both motion and find operators. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput } from "@src/lib/editor_utils"
 import {
     changeWordTarget,
     parenPair,
@@ -100,7 +100,7 @@ export function operator_start(e: HTMLElement, operator?: string): boolean {
         if (!selection?.anchorNode || !e.contains(selection.anchorNode) || !selection.isCollapsed)
             return false
     } else if (!applyToElem(e, input =>
-        (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) &&
+        isTextInput(input) &&
         input.selectionStart !== null && input.selectionStart === input.selectionEnd)) {
         return false
     }
@@ -128,7 +128,7 @@ function selectChangeWord(e: HTMLElement): boolean {
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null) return false
         const start = input.selectionStart
         const end = changeWordTarget(input.value, start)

@@ -2,7 +2,7 @@
  * `putOverUnits` and `selectUnitContent` are shared with visual mode.
  * Re-exported by `editor.ts`. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput, isTextArea, isHTMLElement } from "@src/lib/editor_utils"
 import { inputCaret } from "@src/lib/vim/caret"
 import {
     blockBoundary,
@@ -157,7 +157,7 @@ function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
                             focus.previousElementSibling,
                             lineUnit(focus).previousElementSibling,
                         ]) {
-                            if (candidate instanceof HTMLElement &&
+                            if (isHTMLElement(candidate) &&
                                 candidate !== oldBlock && candidate !== oldUnit &&
                                 unitIsEmpty(candidate)) {
                                 opened = candidate
@@ -206,7 +206,7 @@ function openLine(e: HTMLElement, before: boolean): boolean | Promise<boolean> {
         })()
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLTextAreaElement) || input.selectionStart === null) return false
+        if (!isTextArea(input) || input.selectionStart === null) return false
         const caret = inputCaret(input)
         const lineStart = input.value.lastIndexOf("\n", caret - 1) + 1
         const newline = input.value.indexOf("\n", caret)
@@ -252,7 +252,7 @@ function put(e: HTMLElement, text?: string, linewise = false, before = false): b
         return e.ownerDocument.execCommand("insertText", false, text)
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const caret = inputCaret(input)
         let position = caret

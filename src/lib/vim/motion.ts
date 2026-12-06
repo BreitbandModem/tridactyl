@@ -2,7 +2,7 @@
  * moves that keep the browser's own rich-text caret, plus the block-model
  * motions shared with visual mode. Re-exported by `editor.ts`. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput } from "@src/lib/editor_utils"
 import { inputCaret } from "@src/lib/vim/caret"
 import { motionTarget, vimMotions, vimWordTarget } from "@src/lib/vim/text"
 import {
@@ -24,7 +24,7 @@ export function vim_motion(e: HTMLElement, motion?: string): boolean {
         return setBlockCaret(e, point)
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const caret = inputCaret(input)
         const target = motionTarget(input.value, caret, motion)
@@ -44,7 +44,7 @@ function moveWordStart(e: HTMLElement, direction: "forward" | "backward"): boole
         return point ? setBlockCaret(e, point) : false
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const caret = inputCaret(input)
         const target = vimWordTarget(input.value, caret, direction)
@@ -71,7 +71,7 @@ function moveCaret(
     plain: (input: HTMLInputElement | HTMLTextAreaElement) => boolean,
 ): boolean {
     if (!e?.isContentEditable) return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement))
+        if (!isTextInput(input))
             return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         return plain(input)
