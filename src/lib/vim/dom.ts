@@ -95,22 +95,25 @@ export function lineIndexAt(
 }
 
 /** The editor element the current selection belongs to. Notion can leave
- * the recorded focus target on an overlay or a replaced twin leaf while
- * the real caret lives in another block; selection-anchored commands must
- * use the element that actually contains the caret. */
+ * the recorded focus target on its `.whenContentEditable` wrapper while
+ * the real caret lives in an inner leaf; selection-anchored commands must
+ * use the innermost editable element that actually contains the caret. */
 export function caretEditor(e: HTMLElement): HTMLElement {
+    if (e.nodeName === "INPUT" || e.nodeName === "TEXTAREA") return e
     const selection = e.ownerDocument.getSelection()
-    const node = selection?.focusNode || selection?.anchorNode
-    if (!node || e.contains(node)) return e
-    // An element-level selection around the editor still belongs to it.
-    if (node.nodeType === Node.ELEMENT_NODE && (node as Node).contains(e)) return e
+    const focusNode = selection?.focusNode
+    const node = focusNode || selection?.anchorNode
+    if (!node) return e
     const element = node.nodeType === Node.ELEMENT_NODE
         ? node as HTMLElement
         : node.parentElement
-    if (!element) return e
-    return element.closest<HTMLElement>('[data-content-editable-leaf="true"]')
-        || element.closest<HTMLElement>('[contenteditable="true"]')
-        || e
+    const editable = element?.closest<HTMLElement>('[data-content-editable-leaf="true"]')
+        || element?.closest<HTMLElement>('[contenteditable="true"]')
+    if (editable) return editable
+    if (e.contains(node)) return e
+    // An element-level selection around the editor still belongs to it.
+    if (node.nodeType === Node.ELEMENT_NODE && (node as Node).contains(e)) return e
+    return e
 }
 
 /** The logical line containing the caret, or null outside an editor. */

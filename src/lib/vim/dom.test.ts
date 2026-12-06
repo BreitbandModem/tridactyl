@@ -2,6 +2,7 @@ import {
     blockCaret,
     blockCaretAt,
     blockParagraphTarget,
+    caretEditor,
     deleteRichSelection,
     dispatchSyntheticBeforeInput,
     dispatchSyntheticKey,
@@ -300,5 +301,18 @@ describe("logical lines and paragraphs", () => {
             .toEqual({ block: first, offset: 0 })
         expect(blockParagraphTarget(e, model, "forward"))
             .toEqual({ block: second, offset: 0 })
+    })
+})
+
+describe("editor target resolution", () => {
+    test("prefers Notion's inner editable leaf over its wrapper", () => {
+        document.body.innerHTML =
+            '<div contenteditable="true" id="wrapper">' +
+            '<div contenteditable="true" data-content-editable-leaf="true" id="leaf">text here</div>' +
+            '</div>'
+        const wrapper = document.getElementById("wrapper")
+        const leaf = document.getElementById("leaf")
+        caretAt(leaf.firstChild, 4)
+        expect(caretEditor(wrapper)).toBe(leaf)
     })
 })
