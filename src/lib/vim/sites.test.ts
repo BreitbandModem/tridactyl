@@ -3,9 +3,14 @@ import {
     dispatchPreferredSiteKey,
     dispatchSiteBoundaryKey,
     dispatchSiteKey,
+    siteDeleteLine,
+    siteInsertText,
     siteKeyOnly,
     siteMotionTarget,
+    siteOpenLine,
+    sitePolicies,
     sitePolicy,
+    siteReplaceText,
 } from "@src/lib/vim/sites"
 
 function docsMirror(): { frame: HTMLIFrameElement; mirror: HTMLElement } {
@@ -52,11 +57,61 @@ describe("site policies", () => {
         expect(siteKeyOnly(mirror)).toBe(true)
     })
 
+    test("recognises Jira by its Atlassian host and ProseMirror editor", () => {
+        const jira = sitePolicies.find(policy => policy.id === "jira")
+        const editor = {
+            isContentEditable: true,
+            closest: () => ({}),
+            ownerDocument: {
+                defaultView: {
+                    location: { hostname: "example.atlassian.net" },
+                },
+            },
+        } as unknown as HTMLElement
+        expect(jira?.match(editor)).toBe(true)
+        editor.ownerDocument.defaultView.location.hostname = "example.com"
+        expect(jira?.match(editor)).toBe(false)
+    })
+
+    test("Jira redo uses its own Ctrl+Y key", () => {
+        const jira = sitePolicies.find(policy => policy.id === "jira")
+        document.body.innerHTML =
+            '<div contenteditable="true" class="ProseMirror" id="jira"></div>'
+        const editor = document.getElementById("jira")
+        const events: KeyboardEvent[] = []
+        editor.addEventListener("keydown", event => {
+            events.push(event as KeyboardEvent)
+            if (event.key === "y") event.preventDefault()
+        })
+        expect(jira?.history?.(editor, "redo")).toBe(true)
+        const main = events.find(event => event.key === "y")
+        expect(main?.ctrlKey).toBe(true)
+        expect(main?.keyCode).toBe(89)
+        expect(jira?.history?.(editor, "undo")).toBeNull()
+    })
+
     test("leaves ordinary fields on the DOM path", () => {
         document.body.innerHTML = '<textarea id="plain"></textarea>'
         const plain = document.getElementById("plain")
         expect(sitePolicy(plain)).toBeNull()
         expect(siteKeyOnly(plain)).toBe(false)
+    })
+
+    test("site edit hooks are only used by the policy that declares them", () => {
+        document.body.innerHTML = '<textarea id="plain"></textarea>'
+        const plain = document.getElementById("plain")
+        expect(siteInsertText(plain, "x")).toBeNull()
+        expect(siteReplaceText(plain, "x")).toBeNull()
+        expect(siteOpenLine(plain, false)).toBeNull()
+        expect(siteDeleteLine(plain)).toBeNull()
+
+        const [, block] = notionBlocks()
+        // Notion has its own line-delete hook, but no Docs-style insert or
+        // replace channel.
+        expect(siteInsertText(block, "x")).toBeNull()
+        expect(siteReplaceText(block, "x")).toBeNull()
+        expect(siteOpenLine(block, false)).toBeNull()
+        expect(siteDeleteLine(block)).not.toBeNull()
     })
 
     test("resolves Notion units from the selection, not activeElement", () => {

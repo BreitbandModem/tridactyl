@@ -4,8 +4,13 @@
  * editing surface, how its editing units are laid out, which semantic
  * operations can only be expressed as native keys, and the small number of
  * structural edits that need the page's own handlers. Commands and the
- * router stay site-agnostic; a policy is consulted only after the generic
- * DOM path has declined.
+ * router stay site-agnostic. Resolution order is:
+ *
+ * 1. site-specific motion/key overrides (preferKeys, units, boundary keys);
+ * 2. an explicit site edit hook (history, openLine, insertText, replaceText,
+ *    deleteLine);
+ * 3. the generic DOM command;
+ * 4. the generic key fallback for key-only targets in the command router.
  *
  * The Docs key recipe is adapted from Vim-For-Docs
  * (Greenstorm5417/Vim-For-Docs, Apache-2.0), whose accessibility surface
@@ -56,8 +61,6 @@ export interface SitePolicy {
     id: string
     /** The DOM model is unusable here; native keys are the only channel. */
     keyOnly?: boolean
-    /** The line delete needs the page's own block-removal key after a clear. */
-    deleteLine?: boolean
     /** Overrides of the generic semantic-to-key table. */
     keys?: Partial<Record<SemanticKey, SyntheticKey | SyntheticKey[]>>
     /** Operations that should use keys even when the windowed DOM model
@@ -67,6 +70,16 @@ export interface SitePolicy {
     match(elem: HTMLElement): boolean
     /** Ordered editing units for multi-root editors (Notion). */
     units?(elem: HTMLElement): HTMLElement[] | null
+    /** Undo/redo through the site's own channel when execCommand is wrong. */
+    history?(e: HTMLElement, operation: "undo" | "redo"): boolean | null
+    /** O/o through the site's own caret and keys. */
+    openLine?(e: HTMLElement, before: boolean): Promise<boolean> | null
+    /** Insert text through the site's own write channel. */
+    insertText?(e: HTMLElement, text: string): Promise<boolean> | null
+    /** Replace selected text through the site's own write channels. */
+    replaceText?(e: HTMLElement, text: string): Promise<boolean> | null
+    /** dd for a block editor that removes empty blocks with its own key. */
+    deleteLine?(e: HTMLElement): Promise<boolean> | null
 }
 
 const genericKeys: Record<SemanticKey, SyntheticKey[]> = {
@@ -133,6 +146,109 @@ function currentUnit(e: HTMLElement, units: HTMLElement[]): HTMLElement | null {
     return null
 }
 
+function isJiraEditor(elem: HTMLElement): boolean {
+    if (!elem.isContentEditable || !elem.closest(".ProseMirror")) return false
+    try {
+        const host = elem.ownerDocument.defaultView?.location.hostname ?? ""
+        return /(^|\.)atlassian\.net$/i.test(host)
+    } catch (_) {
+        return false
+    }
+}
+
+function jiraHistory(
+    e: HTMLElement,
+    operation: "undo" | "redo",
+): boolean | null {
+    // Jira Cloud keeps redo on Ctrl+Y; native execCommand redo misses it.
+    return operation === "redo" ? dispatchSiteKey(e, "redo") : null
+}
+
+function notionHistory(
+    e: HTMLElement,
+    operation: "undo" | "redo",
+): boolean | null {
+    return dispatchSiteKey(e, operation)
+}
+
+/** dd on a block editor: clear the block through the page's own delete,
+ * then one Backspace at the now-empty block's start so the page removes
+ * the block itself. */
+function notionDeleteLine(e: HTMLElement): Promise<boolean> | null {
+    const block = caretBlock(e)
+    if (!block) return Promise.resolve(false)
+    return (async () => {
+        const selection = e.ownerDocument.getSelection()
+        if (!blockIsEmpty(block)) {
+            selection.selectAllChildren(block)
+            const deleted = await deleteRichSelection(e,
+                () => e.ownerDocument.execCommand("delete"))
+            if (!deleted) return false
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+        }
+        const [node, offset] = blockBoundary(block, false)
+        selection.setBaseAndExtent(node, offset, node, offset)
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        const consumed = dispatchSyntheticKey(e, "Backspace")
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        return consumed || !block.isConnected
+    })()
+}
+
+function docsOpenLine(
+    e: HTMLElement,
+    before: boolean,
+): Promise<boolean> | null {
+    return dispatchSiteSequence(e, before ? "open_above" : "open_below")
+}
+
+function docsInsertText(
+    e: HTMLElement,
+    text: string,
+): Promise<boolean> | null {
+    return dispatchSyntheticInsert(e, text)
+}
+
+function docsReplaceText(
+    e: HTMLElement,
+    text: string,
+): Promise<boolean> | null {
+    return (async () => {
+        const deleted = await deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("delete"))
+        if (!deleted) return false
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        return dispatchSyntheticInsert(e, text)
+    })()
+}
+
+function docsHistory(
+    e: HTMLElement,
+    operation: "undo" | "redo",
+): boolean | null {
+    const doc = e.ownerDocument.defaultView?.frameElement?.ownerDocument
+        ?? e.ownerDocument
+    const iconClass = historyMenuItems[operation]
+    const findItem = (): HTMLElement | null => {
+        for (const icon of Array.from(doc.querySelectorAll(`.docs-icon-img.${iconClass}`))) {
+            const item = icon.closest<HTMLElement>(".goog-menuitem")
+            if (item) return item
+        }
+        return null
+    }
+    let item = findItem()
+    if (!item) {
+        const editMenu = Array.from(doc.querySelectorAll<HTMLElement>(".menu-button"))
+            .find(button => button.textContent?.trim() === "Edit")
+        if (!editMenu) return false
+        simulateMouseClick(editMenu)
+        item = findItem()
+    }
+    if (!item) return false
+    simulateMouseClick(item)
+    return true
+}
+
 const docs: SitePolicy = {
     id: "docs",
     match(elem) {
@@ -152,6 +268,19 @@ const docs: SitePolicy = {
         // down line; ArrowUp moves it into the new empty line above.
         open_above: [{ key: "Home" }, { key: "Enter" }, { key: "ArrowUp" }],
     },
+    history: docsHistory,
+    openLine: docsOpenLine,
+    insertText: docsInsertText,
+    replaceText: docsReplaceText,
+}
+
+const jira: SitePolicy = {
+    id: "jira",
+    keys: {
+        redo: [{ key: "y", ctrlKey: true }],
+    },
+    match: isJiraEditor,
+    history: jiraHistory,
 }
 
 const notion: SitePolicy = {
@@ -166,10 +295,11 @@ const notion: SitePolicy = {
         return !!notionBlock(elem)
     },
     units: notionUnits,
-    deleteLine: true,
+    history: notionHistory,
+    deleteLine: notionDeleteLine,
 }
 
-export const sitePolicies: SitePolicy[] = [notion, docs]
+export const sitePolicies: SitePolicy[] = [jira, notion, docs]
 
 /** The first policy matching the resolved target, or null. */
 export function sitePolicy(e: HTMLElement | null | undefined): SitePolicy | null {
@@ -195,6 +325,38 @@ function policyKeys(e: HTMLElement, op: SemanticKey): SyntheticKey[] {
     return genericKeys[op] || []
 }
 
+function dispatchSiteKeys(
+    e: HTMLElement,
+    keys: SyntheticKey[],
+    target?: HTMLElement,
+): boolean
+function dispatchSiteKeys(
+    e: HTMLElement,
+    keys: SyntheticKey[],
+    target: HTMLElement | undefined,
+    pause: true,
+): Promise<boolean>
+function dispatchSiteKeys(
+    e: HTMLElement,
+    keys: SyntheticKey[],
+    target?: HTMLElement,
+    pause = false,
+): boolean | Promise<boolean> {
+    if (!pause) {
+        if (!keys.length) return false
+        for (const key of keys) dispatchSyntheticKey(e, key, false, target)
+        return true
+    }
+    return (async () => {
+        if (!keys.length) return false
+        for (const key of keys) {
+            dispatchSyntheticKey(e, key)
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+        }
+        return true
+    })()
+}
+
 /** Dispatch one semantic operation through the site's native-key table.
  * Returns whether at least one key was sent; pages remain free to ignore
  * synthetic events, which callers cannot detect without a readback. */
@@ -203,14 +365,7 @@ export function dispatchSiteKey(
     op: SemanticKey,
     target?: HTMLElement,
 ): boolean {
-    const keys = policyKeys(e, op)
-    if (!keys.length) return false
-    let dispatched = false
-    for (const key of keys) {
-        dispatchSyntheticKey(e, key, false, target)
-        dispatched = true
-    }
-    return dispatched
+    return dispatchSiteKeys(e, policyKeys(e, op), target)
 }
 
 /** True when the site wants this operation sent as keys before the DOM
@@ -224,43 +379,27 @@ export function dispatchPreferredSiteKey(
 
 /** Dispatch a multi-key semantic operation, yielding a page turn between
  * steps so the page can read the caret/selection each step produced. */
-async function dispatchSiteSequence(
+function dispatchSiteSequence(
     e: HTMLElement,
     op: SemanticKey,
 ): Promise<boolean> {
-    const keys = policyKeys(e, op)
-    if (!keys.length) return false
-    for (const key of keys) {
-        dispatchSyntheticKey(e, key)
-        await new Promise<void>(resolve => setTimeout(resolve, 0))
-    }
-    return true
+    return dispatchSiteKeys(e, policyKeys(e, op), undefined, true)
 }
 
-/** O/o on a key-only site: Home/End then Enter, so the page opens the
- * line at its own caret instead of the DOM split guessing where it is. */
+/** Run a site's O/o hook, or null when it has no special channel. */
 export function siteOpenLine(
     e: HTMLElement,
     before: boolean,
 ): Promise<boolean> | null {
-    if (!sitePolicy(e)?.keyOnly) return null
-    return dispatchSiteSequence(e, before ? "open_above" : "open_below")
+    return sitePolicy(e)?.openLine?.(e, before) ?? null
 }
 
-/** Replace the selected character on a key-only site: delete through the
- * page's own Backspace, then insert through its beforeinput channel. */
+/** Run a site's replacement hook, or null when the DOM path should run. */
 export function siteReplaceText(
     e: HTMLElement,
     text: string,
 ): Promise<boolean> | null {
-    if (!sitePolicy(e)?.keyOnly) return null
-    return (async () => {
-        const deleted = await deleteRichSelection(e,
-            () => e.ownerDocument.execCommand("delete"))
-        if (!deleted) return false
-        await new Promise<void>(resolve => setTimeout(resolve, 0))
-        return dispatchSyntheticInsert(e, text)
-    })()
+    return sitePolicy(e)?.replaceText?.(e, text) ?? null
 }
 
 /** Map a Vim block motion to the semantic operation Docs-style targets
@@ -358,42 +497,21 @@ export function dispatchSiteBoundaryKey(
     )
 }
 
-/** dd on a block editor: clear the block through the page's own delete,
- * then one Backspace at the now-empty block's start so the page removes
- * the block itself. Returns null when the site has no such policy. */
+/** Run a site's line-delete hook, or null when the generic DOM path
+ * should handle the line. */
 export function siteDeleteLine(
     e: HTMLElement,
 ): Promise<boolean> | null {
-    if (!sitePolicy(e)?.deleteLine) return null
-    const block = caretBlock(e)
-    if (!block) return Promise.resolve(false)
-    return (async () => {
-        const selection = e.ownerDocument.getSelection()
-        if (!blockIsEmpty(block)) {
-            selection.selectAllChildren(block)
-            const deleted = await deleteRichSelection(e,
-                () => e.ownerDocument.execCommand("delete"))
-            if (!deleted) return false
-            await new Promise<void>(resolve => setTimeout(resolve, 0))
-        }
-        const [node, offset] = blockBoundary(block, false)
-        selection.setBaseAndExtent(node, offset, node, offset)
-        await new Promise<void>(resolve => setTimeout(resolve, 0))
-        const consumed = dispatchSyntheticKey(e, "Backspace")
-        await new Promise<void>(resolve => setTimeout(resolve, 0))
-        return consumed || !block.isConnected
-    })()
+    return sitePolicy(e)?.deleteLine?.(e) ?? null
 }
 
-/** Insert text through the site's write channel. Returns null when the
- * site has no special path and the caller should use its DOM edit. */
+/** Run a site's insert hook, or null when the caller should use its DOM
+ * edit. A site without the hook never gets another site's write channel. */
 export function siteInsertText(
     e: HTMLElement,
     text: string,
 ): Promise<boolean> | null {
-    const policy = sitePolicy(e)
-    if (!policy?.keyOnly) return null
-    return dispatchSyntheticInsert(e, text)
+    return sitePolicy(e)?.insertText?.(e, text) ?? null
 }
 
 const historyMenuItems = {
@@ -413,35 +531,10 @@ function simulateMouseClick(element: HTMLElement) {
     }
 }
 
-/** Undo/redo through Docs' own Edit menu, which updates its model; the
- * native execCommand path is history.ts's fallback. */
+/** Run a site's history hook, or null for the native execCommand path. */
 export function siteHistory(
     e: HTMLElement,
     operation: "undo" | "redo",
 ): boolean | null {
-    const policy = sitePolicy(e)
-    if (!policy) return null
-    if (policy.id === "notion") return dispatchSiteKey(e, operation)
-    if (policy.id !== "docs") return null
-    const doc = e.ownerDocument.defaultView?.frameElement?.ownerDocument
-        ?? e.ownerDocument
-    const iconClass = historyMenuItems[operation]
-    const findItem = (): HTMLElement | null => {
-        for (const icon of Array.from(doc.querySelectorAll(`.docs-icon-img.${iconClass}`))) {
-            const item = icon.closest<HTMLElement>(".goog-menuitem")
-            if (item) return item
-        }
-        return null
-    }
-    let item = findItem()
-    if (!item) {
-        const editMenu = Array.from(doc.querySelectorAll<HTMLElement>(".menu-button"))
-            .find(button => button.textContent?.trim() === "Edit")
-        if (!editMenu) return false
-        simulateMouseClick(editMenu)
-        item = findItem()
-    }
-    if (!item) return false
-    simulateMouseClick(item)
-    return true
+    return sitePolicy(e)?.history?.(e, operation) ?? null
 }
