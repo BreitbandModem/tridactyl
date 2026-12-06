@@ -1,7 +1,7 @@
 import { Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
-import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
+import { EditorSession } from "./editor_session"
+import { EditorPages } from "./editor_fixture"
+import { iframeLoaded } from "./utils"
 
 jest.setTimeout(35000)
 
@@ -16,12 +16,20 @@ const pages = new EditorPages({
     "/start": '<!doctype html><div contenteditable="true" id="rich"><p>beta gamma</p><p>delta beta epsilon</p></div><textarea id="plain"></textarea>',
 })
 
-beforeAll(() => pages.listen())
-afterAll(() => pages.close())
-afterEach(quitDrivers)
+let session: EditorSession
 
-async function openEditor(driver: Driver, id: string, path = "/") {
-    await setEditorConfig(driver, {
+beforeAll(async () => {
+    await pages.listen()
+    session = await EditorSession.start()
+})
+afterAll(async () => {
+    await session.stop()
+    await pages.close()
+})
+afterEach(() => session.reset())
+
+async function openEditor(id: string, path = "/") {
+    await session.config({
         "/": "vim.search beta",
         "?": "vim.search_backward beta",
         n: "vim.search_next",
@@ -29,10 +37,10 @@ async function openEditor(driver: Driver, id: string, path = "/") {
         "*": "vim.search_word_forward",
         "#": "vim.search_word_backward",
     })
-    await openEditorPage(driver, pages.url(path), id)
+    await session.open(pages.url(path), id)
 }
 
-const selection = (driver: Driver) => driver.executeScript<[string, string, number]>(`
+const selection = () => session.execute<[string, string, number]>(`
     const selection = document.getSelection()
     return [
         selection.toString(),
@@ -41,121 +49,140 @@ const selection = (driver: Driver) => driver.executeScript<[string, string, numb
     ]
 `)
 
-const place = (driver: Driver, paragraph: number, offset: number) => driver.executeScript(`
+const waitForSelection = async (expected: [string, string, number]) => {
+    await session.waitFor(`selection ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await selection()) === JSON.stringify(expected))
+    expect(await selection()).toEqual(expected)
+}
+
+const place = (paragraph: number, offset: number) => session.execute(`
     const text = document.querySelectorAll("#rich p")[${paragraph}].firstChild
     document.getSelection().setBaseAndExtent(text, ${offset}, text, ${offset})
     return true
 `)
 
+const plainSelection = () => session.execute<[number, number]>(
+    'return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]')
+
+const waitForPlainSelection = async (expected: [number, number]) => {
+    await session.waitFor(`textarea selection ${expected}`, async () =>
+        JSON.stringify(await plainSelection()) === JSON.stringify(expected))
+    expect(await plainSelection()).toEqual(expected)
+}
+
 test("forward search selects the next match, n walks and wraps, N returns", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await place(driver, 0, 0)
-    await driver.actions().sendKeys("/").perform()
-    expect(await selection(driver)).toEqual(["beta", "alpha beta gamma", 10])
-    await driver.actions().sendKeys("n").perform()
-    expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
-    await driver.actions().sendKeys("n").perform()
-    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
-    await driver.actions().sendKeys("n").perform()
-    expect(await selection(driver)).toEqual(["beta", "alpha beta gamma", 10])
-    await driver.actions().sendKeys("N").perform()
-    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
+    await openEditor("rich")
+    await place(0, 0)
+    await session.press("/")
+    await waitForSelection(["beta", "alpha beta gamma", 10])
+    await session.press("n")
+    await waitForSelection(["beta", "delta beta epsilon", 10])
+    await session.press("n")
+    await waitForSelection(["beta", "zeta beta eta", 9])
+    await session.press("n")
+    await waitForSelection(["beta", "alpha beta gamma", 10])
+    await session.press("N")
+    await waitForSelection(["beta", "zeta beta eta", 9])
 })
 
 test("backward search wraps to the last match", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await place(driver, 1, 0)
-    await driver.actions().sendKeys("?").perform()
-    expect(await selection(driver)).toEqual(["beta", "alpha beta gamma", 10])
-    await driver.actions().sendKeys("N").perform()
-    expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
+    await openEditor("rich")
+    await place(1, 0)
+    await session.press("?")
+    await waitForSelection(["beta", "alpha beta gamma", 10])
+    await session.press("N")
+    await waitForSelection(["beta", "delta beta epsilon", 10])
 })
 
 test("a miss declines without moving the caret", async () => {
-    const driver = await getDriver()
-    await setEditorConfig(driver, { "/": "vim.search zzz" })
-    await openEditorPage(driver, pages.url("/"), "rich")
-    await place(driver, 0, 3)
-    await driver.actions().sendKeys("/").perform()
-    expect(await selection(driver)).toEqual(["", "alpha beta gamma", 3])
+    await session.config({ "/": "vim.search zzz" })
+    await session.open(pages.url("/"), "rich")
+    await place(0, 3)
+    await session.press("/")
+    // The command is a decline: busier pages may take a turn to finish it.
+    await session.waitForMode("input")
+    expect(await selection()).toEqual(["", "alpha beta gamma", 3])
 })
 
 test("* searches for the word under the caret, wrapping", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await place(driver, 0, 2)
-    await driver.actions().sendKeys("*").perform()
-    expect(await selection(driver)).toEqual(["alpha", "alpha beta gamma", 5])
+    await openEditor("rich")
+    await place(0, 2)
+    await session.press("*")
+    await waitForSelection(["alpha", "alpha beta gamma", 5])
 })
 
 test("searches select matches in textareas", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "one beta two beta three"
         plain.setSelectionRange(0, 0)
         return true
     `)
-    await driver.actions().sendKeys("/").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([4, 8])
-    await driver.actions().sendKeys("n").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([13, 17])
+    await session.press("/")
+    await waitForPlainSelection([4, 8])
+    await session.press("n")
+    await waitForPlainSelection([13, 17])
 })
 
 test("backward search from the first match wraps to the last one", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich", "/start")
-    await place(driver, 0, 0)
-    await driver.actions().sendKeys("?").perform()
-    // The caret sits on the first match at the very start of the
-    // editor: nothing is before it, so the search wraps to the last.
-    expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
+    await openEditor("rich", "/start")
+    await place(0, 0)
+    await session.press("?")
+    await waitForSelection(["beta", "delta beta epsilon", 10])
 })
 
 test("backward search in a textarea wraps from the first match", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "beta one beta two"
         plain.setSelectionRange(0, 0)
         return true
     `)
-    await driver.actions().sendKeys("?").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([9, 13])
+    await session.press("?")
+    await waitForPlainSelection([9, 13])
 })
 
 test("the / prompt searches through the command line", async () => {
-    const driver = await getDriver()
-    await setEditorConfig(driver, {
-        "/": "composite fillcmdline vim.search",
-    })
-    await openEditorPage(driver, pages.url("/"), "rich")
-    await place(driver, 0, 0)
-    await driver.actions().sendKeys("/").perform()
-    await driver.sleep(500)
-    await driver.actions().sendKeys("beta", Key.ENTER).perform()
-    await driver.sleep(500)
-    expect(await selection(driver)).toEqual(["beta", "alpha beta gamma", 10])
+    await session.config({ "/": "composite fillcmdline vim.search" })
+    await session.open(pages.url("/"), "rich")
+    await place(0, 0)
+    await session.press("/")
+    const iframe = await iframeLoaded(session.driver)
+    await session.driver.switchTo().frame(iframe)
+    await session.driver.wait(
+        () => session.driver.executeScript<boolean>(
+            'return document.activeElement && document.activeElement.id === "tridactyl-input"',
+        ),
+        5000,
+        "Timed out waiting for the command line to focus",
+    )
+    await session.driver.actions().sendKeys("beta").perform()
+    await session.driver.wait(
+        () => session.driver.executeScript<boolean>(
+            'return document.getElementById("tridactyl-input").value.includes("beta")',
+        ),
+        5000,
+        "Timed out waiting for the query in the command line",
+    )
+    await session.driver.actions().sendKeys(Key.ENTER).perform()
+    await session.driver.switchTo().parentFrame()
+    await waitForSelection(["beta", "alpha beta gamma", 10])
 })
 
 test("n repeats the prompted direction after N went the other way", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await place(driver, 0, 0)
-    await driver.actions().sendKeys("/").perform()
-    await driver.actions().sendKeys("n").perform()
-    await driver.actions().sendKeys("n").perform()
-    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
-    await driver.actions().sendKeys("N").perform()
-    expect(await selection(driver)).toEqual(["beta", "delta beta epsilon", 10])
+    await openEditor("rich")
+    await place(0, 0)
+    await session.press("/")
+    await waitForSelection(["beta", "alpha beta gamma", 10])
+    await session.press("n")
+    await waitForSelection(["beta", "delta beta epsilon", 10])
+    await session.press("n")
+    await waitForSelection(["beta", "zeta beta eta", 9])
+    await session.press("N")
+    await waitForSelection(["beta", "delta beta epsilon", 10])
     // n goes forward again instead of inheriting N's direction.
-    await driver.actions().sendKeys("n").perform()
-    expect(await selection(driver)).toEqual(["beta", "zeta beta eta", 9])
+    await session.press("n")
+    await waitForSelection(["beta", "zeta beta eta", 9])
 })

@@ -1,8 +1,6 @@
 import { createServer } from "http"
 import { AddressInfo } from "net"
-import { By, Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
+import { EditorSession } from "./editor_session"
 
 jest.setTimeout(35000)
 
@@ -71,170 +69,176 @@ const server = createServer((_request, response) => {
         })
         </script>`)
 })
+
+let session: EditorSession
+let url: string
+
 beforeAll(async () => {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    session = await EditorSession.start()
 })
 afterAll(async () => {
+    await session.stop()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
 })
-afterEach(quitDrivers)
+afterEach(() => session.reset())
 
-async function openEditor(driver: Driver, id = "editor") {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "v", "mode editorvisual")
-            await tri.config.set("inputmaps", "c", "vim.operator_start c")
-            await tri.config.set("inputmaps", "d", "vim.operator_start d")
-            await tri.config.set("inputmaps", "i", "mode insert")
-            await tri.config.set("inputmaps", "x", "vim.delete_under_caret")
-            await tri.config.set("inputmaps", "D", "vim.delete_to_line_end")
-            await tri.config.set("inputmaps", "C", "composite vim.delete_to_line_end ; mode insert")
-            await tri.config.set("inputmodeblockunmapped", "true")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id(id)).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+async function openEditor(id = "editor") {
+    await session.config(
+        {
+            v: "mode editorvisual",
+            c: "vim.operator_start c",
+            d: "vim.operator_start d",
+            i: "mode insert",
+            x: "vim.delete_under_caret",
+            D: "vim.delete_to_line_end",
+            C: "composite vim.delete_to_line_end ; mode insert",
+        },
+        { inputmodeblockunmapped: "true" },
+    )
+    await session.open(url, id)
 }
 
-const caretIn = (driver: Driver) => driver.executeScript<[string, number]>(`
+const caretIn = () => session.execute<[string, number]>(`
     const selection = document.getSelection()
     const node = selection.anchorNode
     return [node ? node.textContent : null, selection.anchorOffset]
 `)
 
-test("ci\` puts the caret at the change start between two code spans", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await driver.executeScript(`
+const waitForCaret = async (expected: [string, number]) => {
+    await session.waitFor(`caret ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await caretIn()) === JSON.stringify(expected))
+    expect(await caretIn()).toEqual(expected)
+}
+
+const paragraph = (index: number) => session.execute<string>(
+    `return [...document.querySelectorAll("#editor p")][${index}].outerHTML`)
+
+const waitForParagraph = async (index: number, expected: string) => {
+    await session.waitFor(`paragraph ${index} to become ${expected}`, async () =>
+        (await paragraph(index)) === expected)
+    expect(await paragraph(index)).toBe(expected)
+}
+
+const startOperator = async (key: "c" | "d") => {
+    await session.press(key)
+    await session.waitForMode("editoroperator")
+}
+
+test("ci` puts the caret at the change start between two code spans", async () => {
+    await openEditor()
+    await session.execute(`
         const text = document.querySelector("#editor p").firstChild
         document.getSelection().setBaseAndExtent(text, 0, text, 0)
         return true
     `)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("i", "`").perform()
-    await driver.sleep(250)
+    await startOperator("c")
+    await session.press("i", "`")
+    await session.waitForMode("insert")
     // The page's own handler left the caret after the merged run -
     // just before the second code span; Vim's change start is where
     // the first span's text began.
-    expect(await caretIn(driver)).toEqual(["abcd", 2])
-    await driver.actions().sendKeys("X").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return document.querySelector("#editor p").outerHTML'))
-        .toBe("<p>abXcd<code>two</code>ef</p>")
+    await waitForCaret(["abcd", 2])
+    await session.press("X")
+    await waitForParagraph(0, "<p>abXcd<code>two</code>ef</p>")
 })
 
-test("ci\` puts the caret at the change start before the line's end", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await driver.executeScript(`
+test("ci` puts the caret at the change start before the line's end", async () => {
+    await openEditor()
+    await session.execute(`
         const paragraph = [...document.querySelectorAll("#editor p")][1]
         const text = paragraph.firstChild
         document.getSelection().setBaseAndExtent(text, 0, text, 0)
         return true
     `)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("i", "`").perform()
-    await driver.sleep(250)
+    await startOperator("c")
+    await session.press("i", "`")
+    await session.waitForMode("insert")
     // The page's own handler left the caret at the end of the line.
-    expect(await caretIn(driver)).toEqual(["solotail", 4])
-    await driver.actions().sendKeys("Y").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return [...document.querySelectorAll("#editor p")][1].outerHTML'))
-        .toBe("<p>soloYtail</p>")
+    await waitForCaret(["solotail", 4])
+    await session.press("Y")
+    await waitForParagraph(1, "<p>soloYtail</p>")
 })
 
 test("visual c keeps the caret at the selection's start", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await driver.executeScript(`
+    await openEditor()
+    await session.execute(`
         const text = document.querySelector("#editor p").firstChild
         document.getSelection().setBaseAndExtent(text, 0, text, 0)
         return true
     `)
-    await driver.actions().sendKeys("v").perform()
-    await driver.actions().sendKeys("l", "l", "l", "l", "l").perform()
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(250)
+    await session.press("v")
+    await session.waitForMode("editorvisual")
+    await session.press("l", "l", "l", "l", "l")
+    await session.press("c")
+    await session.waitForMode("insert")
     // The selection covered "ab" and the first span's text; the page
     // merged what was left and put the caret after it.
-    expect(await caretIn(driver)).toEqual(["cd", 0])
-    await driver.actions().sendKeys("X").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return document.querySelector("#editor p").outerHTML'))
-        .toBe("<p>Xcd<code>two</code>ef</p>")
+    await waitForCaret(["cd", 0])
+    await session.press("X")
+    await waitForParagraph(0, "<p>Xcd<code>two</code>ef</p>")
 })
 
 test("D keeps the caret at the deletion start when the page resets it", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await driver.executeScript(`
+    await openEditor()
+    await session.execute(`
         const text = document.querySelector("#editor p").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return true
     `)
-    await driver.actions().sendKeys("D").perform()
-    await driver.sleep(250)
+    await session.press("D")
     // The page's input handler dropped the caret at the block start.
-    expect(await caretIn(driver)).toEqual(["ab", 2])
-    await driver.actions().sendKeys("i").perform()
-    await driver.actions().sendKeys("X").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return document.querySelector("#editor p").outerHTML'))
-        .toBe("<p>abX</p>")
+    await waitForCaret(["ab", 2])
+    await session.press("i")
+    await session.waitForMode("insert")
+    await session.press("X")
+    await waitForParagraph(0, "<p>abX</p>")
 })
 
 test("C keeps the caret at the deletion start for the replacement", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await driver.executeScript(`
+    await openEditor()
+    await session.execute(`
         const text = document.querySelector("#editor p").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return true
     `)
-    await driver.actions().sendKeys("C").perform()
-    await driver.sleep(250)
-    expect(await caretIn(driver)).toEqual(["ab", 2])
-    await driver.actions().sendKeys("N", "E", "W").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return document.querySelector("#editor p").outerHTML'))
-        .toBe("<p>abNEW</p>")
+    await session.press("C")
+    await session.waitForMode("insert")
+    await waitForCaret(["ab", 2])
+    await session.press("N", "E", "W")
+    await waitForParagraph(0, "<p>abNEW</p>")
 })
 
 test("x keeps the caret on the character that follows when the page resets it", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await driver.executeScript(`
+    await openEditor()
+    await session.execute(`
         const code = document.querySelector("#editor code").firstChild
         document.getSelection().setBaseAndExtent(code, 0, code, 0)
         return true
     `)
-    await driver.actions().sendKeys("x").perform()
-    await driver.sleep(250)
+    await session.press("x")
+    await session.waitForMode("input")
     // "o" of "one" is gone; the caret stays before "n", in the span.
-    expect(await caretIn(driver)).toEqual(["ne", 0])
-    await driver.actions().sendKeys("i").perform()
-    await driver.actions().sendKeys("X").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return document.querySelector("#editor p").outerHTML'))
-        .toBe("<p>ab<code>Xne</code>cd<code>two</code>ef</p>")
+    await waitForCaret(["ne", 0])
+    await session.press("i")
+    await session.waitForMode("insert")
+    await session.press("X")
+    await waitForParagraph(0, "<p>ab<code>Xne</code>cd<code>two</code>ef</p>")
 })
 
 test("dd leaves the caret at the start of the following line", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "sections")
-    await driver.executeScript(`
+    await openEditor("sections")
+    await session.execute(`
         const text = [...document.querySelectorAll("#sections p")][1].firstChild
         document.getSelection().setBaseAndExtent(text, 0, text, 0)
         return true
     `)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("d").perform()
-    await driver.sleep(250)
-    expect(await driver.executeScript<string>('return document.getElementById("sections").innerHTML'))
-        .toBe("<p>first</p><p>third</p>")
-    expect(await caretIn(driver)).toEqual(["third", 0])
+    await startOperator("d")
+    await session.press("d")
+    await session.waitForMode("input")
+    await session.waitFor("the line to be deleted", async () =>
+        (await session.html("sections")) === "<p>first</p><p>third</p>")
+    expect(await session.html("sections")).toBe("<p>first</p><p>third</p>")
+    expect(await caretIn()).toEqual(["third", 0])
 })
