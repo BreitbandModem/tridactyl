@@ -11,7 +11,7 @@ import {
 } from "@src/lib/vim/dom"
 import {
     lineSelectionBounds,
-    lineSelections,
+    lineSelectionFor,
 } from "@src/lib/vim/visual"
 
 /** >> and << (and visual > and <): change the nesting of the list item
@@ -49,7 +49,7 @@ export const editor_outdent = (e: HTMLElement) =>
  * focus's for a character selection. */
 function visualSelectionBlocks(e: HTMLElement): HTMLElement[] {
     const blocks = editorBlocks(e)
-    const state = lineSelections.get(e)
+    const state = lineSelectionFor(e)
     if (state) {
         const lines = state.lines || editorLines(state.root || caretEditor(e))
         const { first, last } = lineSelectionBounds(state, lines.length)

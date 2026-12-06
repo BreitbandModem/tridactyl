@@ -26,6 +26,7 @@ import {
     blockMotionTarget,
     blockPointToDom,
     blockWordStartTarget,
+    blockLines,
     buildBlockText,
     caretBlock,
     caretEditor,
@@ -53,6 +54,7 @@ import {
     putOverUnits,
     selectUnitContent,
 } from "@src/lib/vim/put"
+import { siteLineBlocks } from "@src/lib/vim/sites"
 
 /** Extend the active visual selection to a Vim motion target. */
 export function visual_motion(e: HTMLElement, motion?: string): boolean {
@@ -498,7 +500,7 @@ export function visual_around_paragraph(
     })
 }
 
-export const lineSelections = new WeakMap<HTMLElement, {
+export interface LineSelection {
     anchor: number
     focus: number
     reversed?: boolean
@@ -509,7 +511,21 @@ export const lineSelections = new WeakMap<HTMLElement, {
      * leaf DOM around the selection, so re-deriving lines mid-selection is
      * less reliable than keeping the starting structure. */
     lines?: EditorLine[]
-}>()
+}
+
+export const lineSelections = new WeakMap<HTMLElement, LineSelection>()
+
+/** The active line selection for this document. Keeping a document-level
+ * state covers editors such as Notion that move the recorded target from
+ * an inner leaf to its wrapper after the selection is written. */
+let activeLineSelection: { document: Document; state: LineSelection } | null = null
+
+export function lineSelectionFor(e: HTMLElement): LineSelection | undefined {
+    return lineSelections.get(e)
+        || (activeLineSelection?.document === e.ownerDocument
+            ? activeLineSelection.state
+            : undefined)
+}
 
 /** The selected line indices in document order, clamped to the current
  * number of lines: first is the topmost, last the bottommost, anchor
@@ -526,7 +542,7 @@ export function lineSelectionBounds(
 }
 
 function renderLineSelection(e: HTMLElement): boolean {
-    const state = lineSelections.get(e)
+    const state = lineSelectionFor(e)
     if (!state) return false
     const editor = state.root || caretEditor(e)
     const backward = state.focus < state.anchor ||
@@ -567,6 +583,25 @@ function renderLineSelection(e: HTMLElement): boolean {
     })
 }
 
+/** Lines for a visual line selection. Multi-root editors such as Notion
+ * get every rendered editing block, not only the focused leaf. */
+function visualLineStructure(
+    e: HTMLElement,
+    editor: HTMLElement,
+): { lines: EditorLine[]; index: number } | null {
+    const blocks = siteLineBlocks(e)
+    if (blocks?.length) {
+        const lines = blocks.flatMap(blockLines)
+        const caret = editorLineAtCaret(editor)
+        if (caret) {
+            const line = caret.lines[caret.index]
+            const index = lineIndexAt(lines, line.block, line.start)
+            if (index >= 0) return { lines, index }
+        }
+    }
+    return editorLineAtCaret(editor)
+}
+
 /** Begin selecting the whole logical line containing the caret. */
 export function visual_line_start(e: HTMLElement): boolean {
     if (!e) return false
@@ -574,7 +609,7 @@ export function visual_line_start(e: HTMLElement): boolean {
     let lines: EditorLine[] | undefined
     const editor = caretEditor(e)
     if (editor.isContentEditable) {
-        const lineCaret = editorLineAtCaret(editor)
+        const lineCaret = visualLineStructure(e, editor)
         if (!lineCaret) return false
         index = lineCaret.index
         lines = lineCaret.lines
@@ -586,13 +621,15 @@ export function visual_line_start(e: HTMLElement): boolean {
         })
         if (index < 0) return false
     }
-    lineSelections.set(e, { anchor: index, focus: index, root: editor, lines })
+    const state: LineSelection = { anchor: index, focus: index, root: editor, lines }
+    lineSelections.set(e, state)
+    activeLineSelection = { document: editor.ownerDocument, state }
     return renderLineSelection(e)
 }
 
 function visualLineMove(e: HTMLElement, delta: number): boolean {
-    if (!e || !lineSelections.has(e)) return false
-    const state = lineSelections.get(e)
+    if (!e || !lineSelectionFor(e)) return false
+    const state = lineSelectionFor(e)
     const editor = state.root || caretEditor(e)
     const count = state.lines?.length ?? (editor.isContentEditable ? editorLines(editor).length :
         applyToElem(editor, input => lineStarts(input.value).length))
@@ -606,9 +643,9 @@ export const visual_line_previous = (e: HTMLElement) => visualLineMove(e, -1)
 /** Extend a visual-line selection to the first or last line, as gg/G do
  * in Vim: the anchor stays put and only the focus moves. */
 export function visual_line_motion(e: HTMLElement, motion?: string): boolean {
-    if (!e || !lineSelections.has(e)) return false
+    if (!e || !lineSelectionFor(e)) return false
     if (motion !== "document_start" && motion !== "document_end") return false
-    const state = lineSelections.get(e)
+    const state = lineSelectionFor(e)
     const editor = state.root || caretEditor(e)
     const count = state.lines?.length ?? (editor.isContentEditable ? editorLines(editor).length :
         applyToElem(editor, input => lineStarts(input.value).length))
@@ -619,7 +656,7 @@ export function visual_line_motion(e: HTMLElement, motion?: string): boolean {
 
 /** Swap the active linewise endpoint without changing the selected lines. */
 export function visual_line_swap_ends(e: HTMLElement): boolean {
-    const state = e && lineSelections.get(e)
+    const state = e && lineSelectionFor(e)
     if (!state) return false
     if (state.anchor === state.focus) state.reversed = !state.reversed
     else {
@@ -726,7 +763,7 @@ export function visual_deselect(e: HTMLElement): boolean {
  * its own. */
 export function visual_line_deselect(e: HTMLElement): boolean {
     if (!e) return false
-    const state = lineSelections.get(e)
+    const state = lineSelectionFor(e)
     const editor = state?.root || caretEditor(e)
     if (!state) return visual_deselect(editor)
     if (editor.isContentEditable) {
@@ -735,7 +772,7 @@ export function visual_line_deselect(e: HTMLElement): boolean {
         if (!line) return false
         const [node, offset] = lineContentStart(line)
         const selection = editor.ownerDocument.getSelection()
-        if (!selection || !node || !editor.contains(node)) return false
+        if (!selection || !node || !node.isConnected) return false
         selection.setBaseAndExtent(node, offset, node, offset)
         return true
     }
@@ -816,21 +853,21 @@ export function keepChangeCaret(
 /** Keep the selected rich-text line in place so replacement text stays in it. */
 export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
-    const state = lineSelections.get(e)
+    const state = lineSelectionFor(e)
     const editor = state?.root || caretEditor(e)
     if (!editor.isContentEditable) return visual_delete(editor)
     if (!state || state.anchor !== state.focus) return false
     const lines = state.lines || editorLines(editor)
     const line = lines[state.anchor]
     const selection = editor.ownerDocument.getSelection()
-    if (!line || !selection?.anchorNode || !editor.contains(selection.anchorNode)) return false
+    if (!line || !selection?.anchorNode) return false
     if (line.wholeBlock) {
         selection.selectAllChildren(line.block)
     } else {
         const [startNode, startOffset] = lineContentStart(line)
         const [endNode, endOffset] = lineContentEnd(line)
         if (!startNode || !endNode ||
-            !editor.contains(startNode) || !editor.contains(endNode)) return false
+            !startNode.isConnected || !endNode.isConnected) return false
         selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
     }
     return editor.ownerDocument.execCommand("insertText", false, "")
@@ -840,7 +877,7 @@ export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
  * linewise paste, then collapse to the first selected line's start:
  * leaving visual line mode deselects, as in Vim. */
 export function visual_line_yank(e: HTMLElement): string | null {
-    const state = e && lineSelections.get(e)
+    const state = e && lineSelectionFor(e)
     if (!state) return null
     const editor = state.root || caretEditor(e)
     if (editor.isContentEditable) {
@@ -854,7 +891,7 @@ export function visual_line_yank(e: HTMLElement): string | null {
             .map(line => line.text + "\n")
             .join("")
         const [node, offset] = lineContentStart(first)
-        if (node && editor.contains(node))
+        if (node && node.isConnected)
             selection.setBaseAndExtent(node, offset, node, offset)
         return text
     }
@@ -917,7 +954,7 @@ export function visual_line_put(
     linewise?: boolean,
 ): boolean | Promise<boolean> {
     if (!e || text === undefined) return false
-    const state = lineSelections.get(e)
+    const state = lineSelectionFor(e)
     if (!state) return false
     const editor = state.root || caretEditor(e)
     if (editor.isContentEditable) {

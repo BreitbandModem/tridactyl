@@ -410,6 +410,20 @@ test("Notion-like V selects a wrapped block from a later caret position", async 
         .toBe(false)
 })
 
+test("Notion-like V extends linewise selection across rendered blocks", async () => {
+    await session.config({ V: "vim.visual_line_start" })
+    await openBlocks("a", 1)
+    await session.press("V")
+    expect(await session.execute<string>("return document.getSelection().toString()"))
+        .toContain("one")
+    await session.press("j")
+    expect(await session.execute<string>("return document.getSelection().toString()"))
+        .toContain("two two")
+    await session.press("j")
+    expect(await session.execute<string>("return document.getSelection().toString()"))
+        .toContain("three")
+})
+
 test("Notion-like wrapped lines move inside the block before crossing", async () => {
     await session.config({ j: "vim.next_line", k: "vim.previous_line" })
     await session.driver.get(pages.url("/wrapped"))
