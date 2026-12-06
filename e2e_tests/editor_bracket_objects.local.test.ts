@@ -103,9 +103,28 @@ test("dib removes the bracket contents and keeps the brackets", async () => {
     await openEditor(driver, "rich")
     await place(driver, 0, 16)
     await driver.actions().sendKeys("d").perform()
-    await driver.sleep(60)
+    await driver.wait(
+        () => driver.executeScript<boolean>(
+            'return document.documentElement.dataset.tridactylFieldMode === "editoroperator"',
+        ),
+        5000,
+        "Timed out waiting for the operator mode",
+    )
     await driver.actions().sendKeys("i", "b").perform()
-    await driver.sleep(200)
+    await driver.wait(
+        () => driver.executeScript<boolean>(
+            'return document.documentElement.dataset.tridactylFieldMode === "input"',
+        ),
+        5000,
+        "Timed out waiting for input mode",
+    )
+    await driver.wait(
+        async () => (await driver.executeScript<string>(
+            'return document.querySelectorAll("#editor p")[0].textContent',
+        )) === "keep (old) and {} and [square]",
+        5000,
+        "Timed out waiting for the bracket content to be deleted",
+    )
     expect(await driver.executeScript<string>('return document.querySelectorAll("#editor p")[0].textContent'))
         .toBe("keep (old) and {} and [square]")
 })
