@@ -414,7 +414,9 @@ describe("rich editors", () => {
         caretAt(second.querySelector("p").firstChild, 1)
         expect(visual_line_start(first)).toBe(true)
         expect(document.getSelection().toString()).toContain("beta")
-        expect(visual_line_next(first)).toBe(true)
+        const otherTarget = document.createElement("div")
+        document.body.append(otherTarget)
+        expect(visual_line_next(otherTarget)).toBe(true)
         expect(document.getSelection().toString()).toContain("gamma")
     })
 
@@ -426,6 +428,22 @@ describe("rich editors", () => {
         caretAt(text, 5)
         expect(visual_line_start(editor)).toBe(true)
         expect(document.getSelection().toString()).toContain("a long wrapped line")
+    })
+
+    test("line mode spans Notion's rendered blocks", () => {
+        document.body.innerHTML =
+            '<div data-block-id="a"><div contenteditable="true" ' +
+            'data-content-editable-leaf="true" id="a">one</div></div>' +
+            '<div data-block-id="b"><div contenteditable="true" ' +
+            'data-content-editable-leaf="true" id="b">two two</div></div>'
+        const first = document.getElementById("a")
+        caretAt(first.firstChild, 1)
+        expect(visual_line_start(first)).toBe(true)
+        expect(document.getSelection().toString()).toContain("one")
+        expect(document.getSelection().toString()).not.toContain("two")
+        expect(visual_line_next(first)).toBe(true)
+        expect(document.getSelection().toString()).toContain("one")
+        expect(document.getSelection().toString()).toContain("two two")
     })
 
     test("line mode splits hard breaks and block boundaries", () => {

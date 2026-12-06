@@ -318,6 +318,20 @@ export function siteKeyOnly(e: HTMLElement | null | undefined): boolean {
     return !!sitePolicy(e)?.keyOnly
 }
 
+/** The editable leaf blocks of a multi-root editor, in document order.
+ * Visual-line mode needs the whole document, not only the focused leaf. */
+export function siteLineBlocks(e: HTMLElement | null | undefined): HTMLElement[] | null {
+    if (!e) return null
+    const units = sitePolicy(e)?.units?.(e)
+    if (!units?.length) return null
+    const blocks: HTMLElement[] = []
+    for (const unit of units) {
+        const leaf = editingLeaf(unit)
+        if (leaf && leaf.isConnected && !blocks.includes(leaf)) blocks.push(leaf)
+    }
+    return blocks.length ? blocks : null
+}
+
 function policyKeys(e: HTMLElement, op: SemanticKey): SyntheticKey[] {
     const policy = sitePolicy(e)
     const override = policy?.keys?.[op]
