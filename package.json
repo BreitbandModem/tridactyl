@@ -64,6 +64,7 @@
   },
   "scripts": {
     "build": "sh scripts/build.sh",
+    "build:sandboxes": "node e2e_tests/sandboxes/build.mjs",
     "rebuild": "sh scripts/build.sh --quick",
     "clean": "rm -rf build generated",
     "forrest-run": "yarn run run",
@@ -74,6 +75,9 @@
     "run": "web-ext run -s build/ -u 'paste.to'",
     "runwithprofile": "node scripts/runwithprofile.js",
     "test": "yarn run build && web-ext build --source-dir ./build --overwrite-dest && jest --silent",
+    "test:unit": "jest --config jest.config.unit.js --silent",
+    "test:e2e": "yarn run rebuild && yarn run make-zip && yarn run build:sandboxes && jest --config jest.config.e2e.js --silent",
+    "test:e2e:fast": "yarn run build:sandboxes && jest --config jest.config.e2e.js --silent",
     "update-buildsystem": "rm -rf src/node_modules; yarn run clean",
     "watch": "echo 'watch is broken, use build instead'; exit 0;",
     "install": "git config core.hookspath hooks/",

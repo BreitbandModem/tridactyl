@@ -205,7 +205,7 @@ type ElementFilter = (element: Element) => boolean
 export function isSubstantial(element: Element) {
     const clientRect = element.getClientRects()[0]
     if (!clientRect) return false
-    const computedStyle = getComputedStyle(element)
+    const computedStyle = (element.ownerDocument.defaultView ?? window).getComputedStyle(element)
     // remove elements that are barely within the viewport, tiny, or invisible
     switch (true) {
         case clientRect.width < 3:
@@ -294,7 +294,7 @@ export function isVisible(thing: Element | Range) {
     const element = thing
     // remove elements that are barely within the viewport, tiny, or invisible
     // Only call getComputedStyle when necessary
-    const computedStyle = getComputedStyle(element)
+    const computedStyle = (element.ownerDocument.defaultView ?? window).getComputedStyle(element)
     switch (true) {
         case widthMatters(computedStyle) && clientRect.width < 3:
         case heightMatters(computedStyle) && clientRect.height < 3:
@@ -456,7 +456,7 @@ export function isUnobscured(element: Element) {
 // Like isVisible with no rect checks
 // Useful to catch "visibility: hidden;" css rule which eludes the IntersectionObserver
 export function isPainted(elem: HTMLElement) {
-    const s = getComputedStyle(elem)
+    const s = (elem.ownerDocument.defaultView ?? window).getComputedStyle(elem)
     return (
         s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0"
     )
@@ -1091,12 +1091,12 @@ export function activeElement(elem = document.activeElement) {
             }
             if (!elem) return null
         }
-        if (elem.tagName !== "IFRAME") return elem
-        // Search within iframes if they're accessible
+        if (elem.tagName !== "IFRAME" && elem.tagName !== "FRAME") return elem
+        // Search within frames if they're accessible
         try {
-            const iframeActiveElem = (elem as HTMLIFrameElement).contentDocument.activeElement
-            if (!iframeActiveElem) return elem
-            elem = iframeActiveElem
+            const frameActiveElem = (elem as HTMLIFrameElement).contentDocument.activeElement
+            if (!frameActiveElem) return elem
+            elem = frameActiveElem
         } catch (e) {
             return elem
         }

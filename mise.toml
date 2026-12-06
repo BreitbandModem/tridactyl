@@ -1,0 +1,3 @@
+# Match the Node version used by the lint/unit/e2e CI workflows.
+[tools]
+node = "22"

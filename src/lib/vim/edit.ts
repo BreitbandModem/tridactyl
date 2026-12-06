@@ -1,0 +1,190 @@
+/** Delete and change commands for the opt-in Vim editor layer.
+ * Re-exported by `editor.ts`. */
+
+import { applyToElem, isTextInput, isTextArea } from "@src/lib/editor_utils"
+import { inputCaret } from "@src/lib/vim/caret"
+import { lineBounds } from "@src/lib/vim/text"
+import {
+    blockBoundary,
+    blockCaret,
+    blockIsEmpty,
+    blockPointToDom,
+    caretBlock,
+    deleteRichSelection,
+    editorBlocks,
+    firstEditorBlock,
+    isPlaceholderText,
+    lastEditorBlock,
+    lineUnit,
+    unitContentEnd,
+} from "@src/lib/vim/dom"
+import { keepChangeCaret } from "@src/lib/vim/visual"
+
+export function delete_under_caret(e: HTMLElement): boolean | Promise<boolean> {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const model = blockCaret(e)
+        if (!model) return false
+        const [, lineEnd] = lineBounds(model.text, model.textOffset)
+        if (model.textOffset >= lineEnd) return false
+        selection.collapse(selection.focusNode, selection.focusOffset)
+        selection.modify("extend", "forward", "character")
+        if (selection.isCollapsed) return false
+        if (isPlaceholderText(selection.focusNode as Text) &&
+            selection.toString() === selection.focusNode.textContent) {
+            selection.collapse(selection.anchorNode, selection.anchorOffset)
+            return false
+        }
+        const point = { block: model.block, offset: model.textOffset }
+        const preferred = selection.anchorNode
+            ? { node: selection.anchorNode, offset: selection.anchorOffset }
+            : undefined
+        // Page-first like every other rich deletion: Slate only follows
+        // beforeinput, ProseMirror usually handles the Backspace, and the
+        // native execCommand remains the final fallback.
+        const deletion = deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("insertText", false, ""))
+        keepChangeCaret(e, point, deletion, preferred)
+        return deletion
+    }
+    return applyToElem(e, input => {
+        if (!isTextInput(input)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const caret = inputCaret(input)
+        const [, lineEnd] = lineBounds(input.value, caret)
+        if (caret >= lineEnd) return false
+        input.setSelectionRange(caret, caret + 1)
+        return input.ownerDocument.execCommand("insertText", false, "")
+    })
+}
+
+export function delete_to_line_end(e: HTMLElement): boolean | Promise<boolean> {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const model = blockCaret(e)
+        if (!model) return false
+        const [, lineEnd] = lineBounds(model.text, model.textOffset)
+        if (model.textOffset >= lineEnd) return false
+        const [node, offset] = blockPointToDom(model.block, lineEnd)
+        if (!node || !e.contains(node)) return false
+        selection.setBaseAndExtent(model.focusNode, model.focusOffset, node, offset)
+        const point = { block: model.block, offset: model.textOffset }
+        const deletion = deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("insertText", false, ""))
+        keepChangeCaret(e, point, deletion)
+        return deletion
+    }
+    return applyToElem(e, input => {
+        if (!isTextInput(input)) return false
+        if (input.selectionStart === null || input.selectionEnd === null) return false
+        const caret = inputCaret(input)
+        const [, lineEnd] = lineBounds(input.value, caret)
+        if (caret >= lineEnd) return false
+        input.setSelectionRange(caret, lineEnd)
+        return input.ownerDocument.execCommand("insertText", false, "")
+    })
+}
+
+export function delete_line(e: HTMLElement): boolean | Promise<boolean> {
+    if (!e) return false
+    if (e.isContentEditable) {
+        const selection = e.ownerDocument.getSelection()
+        if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const block = caretBlock(e)
+        if (!block) return false
+        const unit = lineUnit(block)
+        const previous = unit.previousElementSibling as HTMLElement | null
+        const next = unit.nextElementSibling as HTMLElement | null
+        const range = e.ownerDocument.createRange()
+        if (previous) {
+            // Text-level start: element-level endpoints make Firefox strip
+            // neighboring whitespace. Element-level end only when the unit
+            // ends with hard breaks or editor placeholders, so they are
+            // removed with the unit instead of leaking into the previous one.
+            const [startNode, startOffset] = blockBoundary(lastEditorBlock(previous), true)
+            const [endNode, endOffset] = unitContentEnd(unit)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+        } else if (next) {
+            const [startNode, startOffset] = blockBoundary(block, false)
+            const [endNode, endOffset] = blockBoundary(firstEditorBlock(next), false)
+            range.setStart(startNode, startOffset)
+            range.setEnd(endNode, endOffset)
+        } else {
+            range.selectNodeContents(unit)
+        }
+        selection.removeAllRanges()
+        selection.addRange(range)
+        return deleteRichSelection(e, () => {
+            if (!e.ownerDocument.execCommand("delete")) return false
+            // A page that takes the Backspace places its own caret; place
+            // one only after the native fallback.
+            const remaining = editorBlocks(e)
+            const following = next && next.isConnected
+                ? remaining.find(candidate => candidate === next || next.contains(candidate)) || next
+                : null
+            const preceding = previous && previous.isConnected
+                ? remaining.find(candidate => candidate === previous || previous.contains(candidate)) || previous
+                : null
+            if (following) {
+                const [node, offset] = blockBoundary(following, false)
+                selection.setBaseAndExtent(node, offset, node, offset)
+            } else if (preceding) {
+                const [node, offset] = blockBoundary(preceding, false)
+                selection.setBaseAndExtent(node, offset, node, offset)
+            } else {
+                selection.setBaseAndExtent(e, 0, e, 0)
+            }
+            return true
+        })
+    }
+    return applyToElem(e, input => {
+        if (!isTextArea(input) || input.selectionStart === null) return false
+        const caret = inputCaret(input)
+        let start = input.value.lastIndexOf("\n", caret - 1) + 1
+        const newline = input.value.indexOf("\n", caret)
+        const end = newline < 0 ? input.value.length : newline + 1
+        if (newline < 0 && start > 0) start -= 1
+        input.setSelectionRange(start, end)
+        return input.ownerDocument.execCommand("insertText", false, "")
+    })
+}
+
+/** cc: empty the caret's line for replacement, keeping its block in place
+ * so the replacement text stays in it. */
+export function change_line(e: HTMLElement): boolean {
+    if (!e) return false
+    if (!e.isContentEditable) {
+        return applyToElem(e, input => {
+            if (!isTextInput(input)) return false
+            if (input.selectionStart === null) return false
+            const caret = inputCaret(input)
+            const start = input.value.lastIndexOf("\n", caret - 1) + 1
+            const newline = input.value.indexOf("\n", caret)
+            const end = newline < 0 ? input.value.length : newline
+            if (start === end) {
+                input.setSelectionRange(start, start)
+                return true
+            }
+            input.setSelectionRange(start, end)
+            return input.ownerDocument.execCommand("insertText", false, "")
+        })
+    }
+    const selection = e.ownerDocument.getSelection()
+    const block = caretBlock(e)
+    if (!block || !selection?.focusNode || !e.contains(selection.focusNode)) return false
+    if (blockIsEmpty(block)) {
+        // Nothing to empty: place the caret and let insert mode take over.
+        const [node, offset] = blockBoundary(block, false)
+        selection.setBaseAndExtent(node, offset, node, offset)
+        return true
+    }
+    // The edit visual line change makes: selecting the whole block and
+    // inserting nothing empties it through the page's own editor.
+    selection.selectAllChildren(block)
+    return e.ownerDocument.execCommand("insertText", false, "")
+}
