@@ -1,6 +1,7 @@
 AMOKEYS
 build
 node_modules
+e2e_tests/sandboxes/dist
 src/grammars/*.ts
 generated
 web-ext-artifacts

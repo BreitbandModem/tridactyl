@@ -14,7 +14,17 @@ yarn test:e2e         # rebuild the add-on, zip it, then run e2e
 
 `yarn test:e2e:fast` is the inner loop. It prints a clear error if no
 artifact exists, so run `yarn test:e2e` (or `yarn run rebuild &&
-yarn run make-zip`) after changing `src/`.
+yarn run make-zip`) after changing `src/`. It also rebuilds the editor
+sandboxes; install their dependencies once with
+`cd e2e_tests/sandboxes && npm ci`.
+
+## Sandboxes
+
+`e2e_tests/sandboxes/` bundles real ProseMirror (Jira-like), Quill
+(Slack-like) and Slate (Discord-like) editors. The sandbox suite asserts
+their own models, so a command that only changes the DOM without updating
+the page's editor model fails. See `sandboxes/README.md` for what is modeled
+and what is deliberately out of scope.
 
 ## One browser per file
 
