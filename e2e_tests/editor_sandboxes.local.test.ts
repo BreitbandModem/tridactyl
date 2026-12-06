@@ -144,17 +144,22 @@ sandboxTest("Quill keeps its inline code Delta when x deletes a character", asyn
     expect(json).toContain("cde")
 })
 
-sandboxTest("Slate ignores page-first edits today (known gap)", async () => {
+sandboxTest("Slate accepts page-first deletes through beforeinput", async () => {
     await openSandbox("/discord", "slate-editor")
     await place("code", 0)
     await session.press("d")
     await session.waitForMode("editoroperator")
     await session.press("w")
     await session.waitForMode("input")
-    // Slate's React model only follows native beforeinput events; the
-    // synthetic Backspace and execCommand fallback leave its model
-    // untouched. When the page-first strategy learns to dispatch
-    // beforeinput, this should become a deletion assertion instead.
-    expect(await docText()).toBe("hello code worldsecond line")
+    await waitForText("hello world")
+    const json = await docJSON()
+    expect(json).not.toContain('"code":true')
+})
+
+sandboxTest("Slate accepts x through the same beforeinput path", async () => {
+    await openSandbox("/discord", "slate-editor")
+    await place("code", 1)
+    await session.press("x")
+    await waitForText("cde")
     expect(await docJSON()).toContain('"code":true')
 })

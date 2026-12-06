@@ -699,11 +699,28 @@ export function keepChangeCaret(
     e: HTMLElement,
     point: BlockPoint,
     deletion: boolean | Promise<boolean>,
+    preferred?: { node: Node; offset: number },
 ) {
     const restore = () => {
         // One more page turn: the page may re-render after deleting.
         setTimeout(() => {
             if (!e.isConnected || !e.contains(point.block)) return
+            // Prefer the exact text node the change started in: offset N can
+            // be ambiguous at an inline boundary, and restoring the block
+            // offset alone may land on the other side of a code/link span.
+            if (
+                preferred &&
+                preferred.node.isConnected &&
+                preferred.node.nodeType === Node.TEXT_NODE &&
+                point.block.contains(preferred.node)
+            ) {
+                const node = preferred.node as Text
+                const offset = Math.max(0, Math.min(preferred.offset, node.length))
+                e.ownerDocument.getSelection()?.setBaseAndExtent(
+                    node, offset, node, offset,
+                )
+                return
+            }
             const caret = blockCaret(e)
             if (caret?.block === point.block && caret.textOffset === point.offset) return
             setBlockCaret(e, point)

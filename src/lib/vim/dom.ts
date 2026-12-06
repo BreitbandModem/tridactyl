@@ -550,6 +550,26 @@ export function dispatchSyntheticKey(e: HTMLElement, key: string, shift = false)
     return !target.dispatchEvent(event)
 }
 
+/** Ask pages that only follow the Level 2 `beforeinput` event, such as
+ * Slate, to delete the current selection themselves. Synthetic keyboard
+ * events never perform the browser's default action, so Slate never sees
+ * the Backspace that a real key press would produce. */
+export function dispatchSyntheticBeforeInput(
+    e: HTMLElement,
+    inputType = "deleteContentBackward",
+): boolean {
+    if (typeof InputEvent === "undefined") return false
+    const focus = e.ownerDocument.activeElement
+    const target = focus && (focus === e || e.contains(focus)) ? focus : e
+    const event = new InputEvent("beforeinput", {
+        inputType,
+        bubbles: true,
+        cancelable: true,
+    })
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+}
+
 /**
  * Delete a rich-editor selection that the caller has just applied. Pages
  * such as Jira keep their own selection state, updated from selectionchange,
@@ -570,7 +590,16 @@ export function deleteRichSelection(
         const html = e.innerHTML
         await new Promise<void>(resolve => setTimeout(resolve, 0))
         const consumed = dispatchSyntheticKey(e, "Backspace")
-        if (consumed || e.innerHTML !== html) return true
+        if (consumed) return true
+        // Some editors update their DOM on a later task rather than in the
+        // keydown handler itself.
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        if (e.innerHTML !== html) return true
+        // Slate and other Level 2 editors ignore synthetic keydown entirely
+        // and only follow beforeinput.
+        if (dispatchSyntheticBeforeInput(e)) return true
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        if (e.innerHTML !== html) return true
         // Nobody took it: re-apply the range (the page may have reacted to
         // the selection change) and delete natively.
         if (range && selection)

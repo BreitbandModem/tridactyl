@@ -20,7 +20,7 @@ import {
 } from "@src/lib/vim/dom"
 import { keepChangeCaret } from "@src/lib/vim/visual"
 
-export function delete_under_caret(e: HTMLElement): boolean {
+export function delete_under_caret(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
@@ -38,8 +38,15 @@ export function delete_under_caret(e: HTMLElement): boolean {
             return false
         }
         const point = { block: model.block, offset: model.textOffset }
-        const deletion = e.ownerDocument.execCommand("insertText", false, "")
-        keepChangeCaret(e, point, deletion)
+        const preferred = selection.anchorNode
+            ? { node: selection.anchorNode, offset: selection.anchorOffset }
+            : undefined
+        // Page-first like every other rich deletion: Slate only follows
+        // beforeinput, ProseMirror usually handles the Backspace, and the
+        // native execCommand remains the final fallback.
+        const deletion = deleteRichSelection(e,
+            () => e.ownerDocument.execCommand("insertText", false, ""))
+        keepChangeCaret(e, point, deletion, preferred)
         return deletion
     }
     return applyToElem(e, input => {

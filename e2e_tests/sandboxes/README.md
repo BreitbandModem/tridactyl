@@ -33,10 +33,10 @@ Tridactyl's key mappings and reads `window.docJSON()` / `window.docText()`:
 - ProseMirror keeps the `span.code` mark across `x`, and Jira's backtick
   input rule runs while typing through Tridactyl's insert mode.
 - Quill keeps its inline-code Delta across `x`.
-- Slate currently ignores Tridactyl's synthetic page-first edits. That is a
-  real compatibility gap, not a fixture problem: Slate only follows native
-  `beforeinput` events. The test pins the current behavior so it fails when
-  the page-first strategy learns to dispatch `beforeinput`.
+- Slate accepts page-first deletes (`dw` and `x`): Slate only follows native
+  `beforeinput`, so `deleteRichSelection` now dispatches a synthetic
+  `beforeinput` after the keydown is ignored by the page. The sandbox pins
+  that path.
 
 These sandboxes are approximations, not clones of Jira, Slack or Discord.
 They model the editor framework, schema, and input behavior. Site chrome,
