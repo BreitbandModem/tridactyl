@@ -388,6 +388,28 @@ test("Notion-like paragraph and document walks clamp to rendered blocks", async 
     expect(await session.execute("return window.rejected")).toEqual([])
 })
 
+test("Notion-like V selects a wrapped block from a later caret position", async () => {
+    await session.config({ V: "vim.visual_line_start" })
+    await session.driver.get(pages.url("/wrapped"))
+    await session.waitFor("the wrapped block", async () =>
+        session.execute<boolean>("return Boolean(window.ready)"),
+    )
+    await session.execute(`
+        const leaf = document.querySelector('[data-content-editable-leaf="true"]')
+        const text = leaf.firstChild
+        leaf.focus()
+        getSelection().setBaseAndExtent(text, text.length, text, text.length)
+        return true
+    `)
+    await session.press(Key.F8)
+    await session.waitForMode("input")
+    await session.press("V")
+    const selected = await session.execute<string>("return document.getSelection().toString()")
+    expect(selected).toContain("one two three")
+    expect(await session.execute<boolean>("return document.getSelection().isCollapsed"))
+        .toBe(false)
+})
+
 test("Notion-like wrapped lines move inside the block before crossing", async () => {
     await session.config({ j: "vim.next_line", k: "vim.previous_line" })
     await session.driver.get(pages.url("/wrapped"))

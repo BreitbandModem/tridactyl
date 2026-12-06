@@ -28,6 +28,7 @@ import {
     blockWordStartTarget,
     buildBlockText,
     caretBlock,
+    caretEditor,
     deleteRichSelection,
     editorBlocks,
     editorLines,
@@ -496,7 +497,14 @@ export function visual_around_paragraph(
     })
 }
 
-export const lineSelections = new WeakMap<HTMLElement, { anchor: number; focus: number; reversed?: boolean }>()
+export const lineSelections = new WeakMap<HTMLElement, {
+    anchor: number
+    focus: number
+    reversed?: boolean
+    /** The leaf that held the caret when line mode started. Notion can
+     * re-anchor an element-level selection on a wrapper afterwards. */
+    root?: HTMLElement
+}>()
 
 /** The selected line indices in document order, clamped to the current
  * number of lines: first is the topmost, last the bottommost, anchor
@@ -515,11 +523,12 @@ export function lineSelectionBounds(
 function renderLineSelection(e: HTMLElement): boolean {
     const state = lineSelections.get(e)
     if (!state) return false
+    const editor = state.root || caretEditor(e)
     const backward = state.focus < state.anchor ||
         (state.focus === state.anchor && state.reversed)
-    if (e.isContentEditable) {
-        const lines = editorLines(e)
-        const selection = e.ownerDocument.getSelection()
+    if (editor.isContentEditable) {
+        const lines = editorLines(editor)
+        const selection = editor.ownerDocument.getSelection()
         if (!selection || !lines.length) return false
         const boundary = (block: HTMLElement, after: boolean): [Node, number] => {
             const parent = block.parentNode
@@ -540,7 +549,7 @@ function renderLineSelection(e: HTMLElement): boolean {
         else selection.setBaseAndExtent(...start, ...end)
         return true
     }
-    return applyToElem(e, input => {
+    return applyToElem(editor, input => {
         if (!isTextInput(input)) return false
         const starts = lineStarts(input.value)
         const bounds = lineSelectionBounds(state, starts.length)
@@ -557,29 +566,31 @@ function renderLineSelection(e: HTMLElement): boolean {
 export function visual_line_start(e: HTMLElement): boolean {
     if (!e) return false
     let index = 0
-    if (e.isContentEditable) {
-        const model = blockCaret(e)
+    const editor = caretEditor(e)
+    if (editor.isContentEditable) {
+        const model = blockCaret(editor)
         if (!model) return false
-        const lines = editorLines(e)
+        const lines = editorLines(editor)
         index = lineIndexAt(lines, model.block, model.textOffset)
         if (index < 0) return false
     } else {
-        index = applyToElem(e, input => {
+        index = applyToElem(editor, input => {
             if (!isTextInput(input)) return -1
             return lineStarts(input.value).findIndex((start, i, starts) =>
                 start <= input.selectionStart && (starts[i + 1] ?? Infinity) > input.selectionStart)
         })
         if (index < 0) return false
     }
-    lineSelections.set(e, { anchor: index, focus: index })
+    lineSelections.set(e, { anchor: index, focus: index, root: editor })
     return renderLineSelection(e)
 }
 
 function visualLineMove(e: HTMLElement, delta: number): boolean {
     if (!e || !lineSelections.has(e)) return false
     const state = lineSelections.get(e)
-    const count = e.isContentEditable ? editorLines(e).length :
-        applyToElem(e, input => lineStarts(input.value).length)
+    const editor = state.root || caretEditor(e)
+    const count = editor.isContentEditable ? editorLines(editor).length :
+        applyToElem(editor, input => lineStarts(input.value).length)
     state.focus = Math.max(0, Math.min(count - 1, state.focus + delta))
     return renderLineSelection(e)
 }
@@ -592,10 +603,11 @@ export const visual_line_previous = (e: HTMLElement) => visualLineMove(e, -1)
 export function visual_line_motion(e: HTMLElement, motion?: string): boolean {
     if (!e || !lineSelections.has(e)) return false
     if (motion !== "document_start" && motion !== "document_end") return false
-    const count = e.isContentEditable ? editorLines(e).length :
-        applyToElem(e, input => lineStarts(input.value).length)
-    if (!count) return false
     const state = lineSelections.get(e)
+    const editor = state.root || caretEditor(e)
+    const count = editor.isContentEditable ? editorLines(editor).length :
+        applyToElem(editor, input => lineStarts(input.value).length)
+    if (!count) return false
     state.focus = motion === "document_start" ? 0 : count - 1
     return renderLineSelection(e)
 }
@@ -710,18 +722,19 @@ export function visual_deselect(e: HTMLElement): boolean {
 export function visual_line_deselect(e: HTMLElement): boolean {
     if (!e) return false
     const state = lineSelections.get(e)
-    if (!state) return visual_deselect(e)
-    if (e.isContentEditable) {
-        const lines = editorLines(e)
+    const editor = state?.root || caretEditor(e)
+    if (!state) return visual_deselect(editor)
+    if (editor.isContentEditable) {
+        const lines = editorLines(editor)
         const line = lines[lineSelectionBounds(state, lines.length).focus]
         if (!line) return false
         const [node, offset] = lineContentStart(line)
-        const selection = e.ownerDocument.getSelection()
-        if (!selection || !node || !e.contains(node)) return false
+        const selection = editor.ownerDocument.getSelection()
+        if (!selection || !node || !editor.contains(node)) return false
         selection.setBaseAndExtent(node, offset, node, offset)
         return true
     }
-    return applyToElem(e, input => {
+    return applyToElem(editor, input => {
         if (!isTextInput(input)) return false
         const starts = lineStarts(input.value)
         const start = starts[lineSelectionBounds(state, starts.length).focus]
@@ -798,23 +811,24 @@ export function keepChangeCaret(
 /** Keep the selected rich-text line in place so replacement text stays in it. */
 export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
-    if (!e.isContentEditable) return visual_delete(e)
     const state = lineSelections.get(e)
+    const editor = state?.root || caretEditor(e)
+    if (!editor.isContentEditable) return visual_delete(editor)
     if (!state || state.anchor !== state.focus) return false
-    const lines = editorLines(e)
+    const lines = editorLines(editor)
     const line = lines[state.anchor]
-    const selection = e.ownerDocument.getSelection()
-    if (!line || !selection?.anchorNode || !e.contains(selection.anchorNode)) return false
+    const selection = editor.ownerDocument.getSelection()
+    if (!line || !selection?.anchorNode || !editor.contains(selection.anchorNode)) return false
     if (line.wholeBlock) {
         selection.selectAllChildren(line.block)
     } else {
         const [startNode, startOffset] = lineContentStart(line)
         const [endNode, endOffset] = lineContentEnd(line)
         if (!startNode || !endNode ||
-            !e.contains(startNode) || !e.contains(endNode)) return false
+            !editor.contains(startNode) || !editor.contains(endNode)) return false
         selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
     }
-    return e.ownerDocument.execCommand("insertText", false, "")
+    return editor.ownerDocument.execCommand("insertText", false, "")
 }
 
 /** Copy complete selected editor lines, with a trailing newline for
@@ -823,10 +837,11 @@ export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
 export function visual_line_yank(e: HTMLElement): string | null {
     const state = e && lineSelections.get(e)
     if (!state) return null
-    if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
+    const editor = state.root || caretEditor(e)
+    if (editor.isContentEditable) {
+        const selection = editor.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode) return null
-        const lines = editorLines(e)
+        const lines = editorLines(editor)
         const bounds = lineSelectionBounds(state, lines.length)
         const first = lines[bounds.first]
         if (!first) return null
@@ -834,11 +849,11 @@ export function visual_line_yank(e: HTMLElement): string | null {
             .map(line => line.text + "\n")
             .join("")
         const [node, offset] = lineContentStart(first)
-        if (node && e.contains(node))
+        if (node && editor.contains(node))
             selection.setBaseAndExtent(node, offset, node, offset)
         return text
     }
-    return applyToElem(e, input => {
+    return applyToElem(editor, input => {
         if (!isTextInput(input)) return null
         if (input.selectionStart === null || input.selectionStart === input.selectionEnd) return null
         const text = input.value.slice(input.selectionStart, input.selectionEnd).replace(/\n?$/, "\n")
@@ -899,8 +914,9 @@ export function visual_line_put(
     if (!e || text === undefined) return false
     const state = lineSelections.get(e)
     if (!state) return false
-    if (e.isContentEditable) {
-        const lines = editorLines(e)
+    const editor = state.root || caretEditor(e)
+    if (editor.isContentEditable) {
+        const lines = editorLines(editor)
         if (Math.min(state.anchor, state.focus) >= lines.length) return false
         const bounds = lineSelectionBounds(state, lines.length)
         const selected = lines.slice(bounds.first, bounds.last + 1)
@@ -909,33 +925,33 @@ export function visual_line_put(
         if (!selected.length || selected.some(line => !line.wholeBlock)) return false
         const firstUnit = lineUnitFor(selected[0].block)
         const lastUnit = lineUnitFor(selected[selected.length - 1].block)
-        if (linewise) return putOverUnits(e, text, firstUnit, lastUnit)
+        if (linewise) return putOverUnits(editor, text, firstUnit, lastUnit)
         if (firstUnit === lastUnit) {
-            selectUnitContent(e, firstUnit)
-            return e.ownerDocument.execCommand("insertText", false, text)
+            selectUnitContent(editor, firstUnit)
+            return editor.ownerDocument.execCommand("insertText", false, text)
         }
         return (async () => {
             // The units after the first go first, then the first unit's
             // content becomes the register text.
-            const range = e.ownerDocument.createRange()
+            const range = editor.ownerDocument.createRange()
             const [startNode, startOffset] =
                 blockBoundary(lastEditorBlock(firstUnit), true)
             const [endNode, endOffset] = unitContentEnd(lastUnit)
             range.setStart(startNode, startOffset)
             range.setEnd(endNode, endOffset)
-            const selection = e.ownerDocument.getSelection()
+            const selection = editor.ownerDocument.getSelection()
             selection.removeAllRanges()
             selection.addRange(range)
-            if (!await deleteRichSelection(e,
-                () => e.ownerDocument.execCommand("delete"))) return false
+            if (!await deleteRichSelection(editor,
+                () => editor.ownerDocument.execCommand("delete"))) return false
             // A page that re-rendered the first unit away with the rest
             // still gets the register text at the caret the deletion
             // left behind.
-            if (firstUnit.isConnected) selectUnitContent(e, firstUnit)
-            return e.ownerDocument.execCommand("insertText", false, text)
+            if (firstUnit.isConnected) selectUnitContent(editor, firstUnit)
+            return editor.ownerDocument.execCommand("insertText", false, text)
         })()
     }
-    return applyToElem(e, input => {
+    return applyToElem(editor, input => {
         if (!isTextInput(input)) return false
         const starts = lineStarts(input.value)
         if (Math.min(state.anchor, state.focus) >= starts.length) return false
