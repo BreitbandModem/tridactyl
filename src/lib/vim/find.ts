@@ -9,6 +9,7 @@ import {
     blockPointToDom,
     setBlockCaret,
 } from "@src/lib/vim/dom"
+import { siteReplaceText } from "@src/lib/vim/sites"
 import {
     applyOperatorSelection,
     cancelOperator,
@@ -75,7 +76,7 @@ function findOperatorRange(
 export function vim_char_apply(
     e: HTMLElement,
     code?: string,
-): boolean | "d" | "c" | YankResult | null {
+): boolean | Promise<boolean> | "d" | "c" | YankResult | null {
     const kind = pendingCharKind
     pendingCharKind = null
     if (!e || code === undefined || !kind) return false
@@ -176,7 +177,10 @@ function findRepeat(e: HTMLElement, reverse: boolean): boolean {
 
 /** Vim r: replace the character under the caret, keeping surrounding
  * formatting. Line breaks are not replaceable: that would join lines. */
-function replaceChar(e: HTMLElement, char: string): boolean {
+function replaceChar(
+    e: HTMLElement,
+    char: string,
+): boolean | Promise<boolean> {
     if (e.isContentEditable) {
         const model = blockCaret(e)
         if (!model) return false
@@ -187,6 +191,8 @@ function replaceChar(e: HTMLElement, char: string): boolean {
         if (!start[0] || !end[0]) return false
         const selection = e.ownerDocument.getSelection()
         selection.setBaseAndExtent(start[0], start[1], end[0], end[1])
+        const site = siteReplaceText(e, char)
+        if (site !== null) return site
         return e.ownerDocument.execCommand("insertText", false, char)
     }
     return applyToElem(e, input => {

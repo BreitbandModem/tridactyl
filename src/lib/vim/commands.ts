@@ -14,6 +14,7 @@ import * as put from "./put"
 import * as search from "./search"
 import * as visual from "./visual"
 import * as yank from "./yank"
+import { SemanticKey, semanticKeyForMotion } from "./sites"
 
 /** How the Vim command proxy treats one command. */
 export interface CommandMeta {
@@ -34,6 +35,9 @@ export interface CommandMeta {
     register?: boolean
     /** Return text for the unnamed register: charwise or linewise. */
     yank?: "charwise" | "linewise"
+    /** Native-key equivalent for key-only targets, used when the DOM path
+     * declines. A function can derive it from the command arguments. */
+    native?: SemanticKey | ((...args: any[]) => SemanticKey | null)
 }
 
 export const vimCommands = {
@@ -129,10 +133,22 @@ export const vimCommands = {
 }
 
 export const vimCommandMeta: Record<string, CommandMeta> = {
+    // Key-only fallbacks, used when the DOM path declines.
+    motion: { native: (motion?: string) => motion ? semanticKeyForMotion(motion) : null },
+    forward_char: { native: "forward_char" },
+    backward_char: { native: "backward_char" },
+    next_line: { native: "next_line" },
+    previous_line: { native: "previous_line" },
+    forward_word: { native: "forward_word" },
+    backward_word: { native: "backward_word" },
+    delete_under_caret: { native: "delete_char" },
+    delete_to_line_end: { native: "delete_to_line_end" },
+    undo: { native: "undo" },
+    redo: { native: "redo" },
     // Mode transitions.
     visual_line_start: { enter: "editorvisualline" },
-    open_below: { enter: "insert" },
-    open_above: { enter: "insert" },
+    open_below: { enter: "insert", native: "open_below" },
+    open_above: { enter: "insert", native: "open_above" },
     operator_start: { enter: "editoroperator" },
     operator_cancel: { enter: "input" },
     char_cancel: { enter: "input" },

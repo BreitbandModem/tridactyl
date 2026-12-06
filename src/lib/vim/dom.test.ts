@@ -3,6 +3,7 @@ import {
     blockCaretAt,
     deleteRichSelection,
     dispatchSyntheticBeforeInput,
+    dispatchSyntheticKey,
     editorText,
     globalOffset,
 } from "@src/lib/vim/dom"
@@ -133,5 +134,83 @@ describe("beforeinput delegation", () => {
         const native = jest.fn(() => true)
         await expect(deleteRichSelection(e, native)).resolves.toBe(true)
         expect(native).not.toHaveBeenCalled()
+    })
+})
+
+
+describe("dispatchSyntheticKey", () => {
+    test("sends a paired, fully-shaped key event", () => {
+        const e = editor("<p>alpha</p>")
+        const events: KeyboardEvent[] = []
+        for (const type of ["keydown", "keyup"])
+            e.addEventListener(type, event => {
+                events.push(event as KeyboardEvent)
+                event.preventDefault()
+            })
+        expect(dispatchSyntheticKey(e, "ArrowDown")).toBe(true)
+        expect(events.map(event => event.type)).toEqual(["keydown", "keyup"])
+        const [down, up] = events
+        for (const event of [down, up]) {
+            expect(event.key).toBe("ArrowDown")
+            expect(event.code).toBe("ArrowDown")
+            expect(event.keyCode).toBe(40)
+            expect(event.which).toBe(40)
+            expect(event.view).toBe(window)
+            expect(event.bubbles).toBe(true)
+            expect(event.cancelable).toBe(true)
+        }
+    })
+
+    test("pairs modifier keydowns with the main key", () => {
+        const e = editor("<p>alpha</p>")
+        const events: KeyboardEvent[] = []
+        for (const type of ["keydown", "keyup"])
+            e.addEventListener(type, event => {
+                events.push(event as KeyboardEvent)
+                event.preventDefault()
+            })
+        dispatchSyntheticKey(e, {
+            key: "ArrowRight",
+            ctrlKey: true,
+            shiftKey: true,
+        })
+        expect(events.map(event => `${event.type}:${event.key}`)).toEqual([
+            "keydown:Control",
+            "keydown:Shift",
+            "keydown:ArrowRight",
+            "keyup:ArrowRight",
+            "keyup:Shift",
+            "keyup:Control",
+        ])
+        expect(events[2].ctrlKey).toBe(true)
+        expect(events[2].shiftKey).toBe(true)
+    })
+
+    test("prints keypress only for plain printable keys", () => {
+        const e = editor("<p>alpha</p>")
+        const types: string[] = []
+        for (const type of ["keydown", "keypress", "keyup"])
+            e.addEventListener(type, event => {
+                types.push(event.type)
+                event.preventDefault()
+            })
+        dispatchSyntheticKey(e, "z")
+        expect(types).toEqual(["keydown", "keypress", "keyup"])
+        types.length = 0
+        dispatchSyntheticKey(e, { key: "z", ctrlKey: true })
+        expect(types).toEqual(["keydown", "keydown", "keyup", "keyup"])
+        expect(types).not.toContain("keypress")
+        types.length = 0
+        dispatchSyntheticKey(e, "Backspace")
+        expect(types).toEqual(["keydown", "keyup"])
+    })
+
+    test("can send a single event type for keyfeed --type", () => {
+        const e = editor("<p>alpha</p>")
+        const types: string[] = []
+        e.addEventListener("keydown", event => types.push(event.type))
+        e.addEventListener("keyup", event => types.push(event.type))
+        dispatchSyntheticKey(e, { key: "ArrowDown", kind: "keydown" })
+        expect(types).toEqual(["keydown"])
     })
 })

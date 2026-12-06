@@ -12,6 +12,7 @@ import {
     vimCommandMeta,
     vimCommands,
 } from "@src/lib/vim/commands"
+import { dispatchSiteKey, siteKeyOnly } from "@src/lib/vim/sites"
 import * as editormodes from "@src/parsers/editormodes"
 
 let unnamedRegister: { text: string; linewise: boolean } | null = null
@@ -35,10 +36,18 @@ export const VimCmds = new Proxy(vimCommands, {
                     ? [unnamedRegister.text, unnamedRegister.linewise]
                     : []
                 : args
-            const result = (target as any)[command](
-                DOM.getLastUsedInput(),
-                ...editorArgs,
-            )
+            const editor = DOM.getLastUsedInput()
+            let result = (target as any)[command](editor, ...editorArgs)
+            // A key-only site, such as Docs' accessibility surface, gets the
+            // native equivalent when the DOM command declines. Both
+            // conditions are required, so a transient decline on an ordinary
+            // field never sends keys to the page.
+            if (!result && meta.native && siteKeyOnly(editor)) {
+                const native = typeof meta.native === "function"
+                    ? meta.native(...args)
+                    : meta.native
+                if (native && dispatchSiteKey(editor, native)) result = true
+            }
             if (result && meta.enter) {
                 contentState.mode = meta.enter
             } else if (result && meta.arms) {
