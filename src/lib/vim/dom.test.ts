@@ -1,6 +1,8 @@
 import {
     blockCaret,
     blockCaretAt,
+    deleteRichSelection,
+    dispatchSyntheticBeforeInput,
     editorText,
     globalOffset,
 } from "@src/lib/vim/dom"
@@ -104,5 +106,32 @@ describe("editorText and globalOffset", () => {
         expect(globalOffset(e, global, p2.firstChild, 2)).toBe(13)
         expect(globalOffset(e, global, e, 1)).toBe(11)
         expect(globalOffset(e, global, document.body, 0)).toBeNull()
+    })
+})
+
+describe("beforeinput delegation", () => {
+    test("dispatchSyntheticBeforeInput reports a canceling handler", () => {
+        if (typeof InputEvent === "undefined") return
+        const e = editor("<p>alpha</p>")
+        let inputType: string | undefined
+        e.addEventListener("beforeinput", (event: InputEvent) => {
+            inputType = event.inputType
+            event.preventDefault()
+        })
+        expect(dispatchSyntheticBeforeInput(e)).toBe(true)
+        expect(inputType).toBe("deleteContentBackward")
+    })
+
+    test("deleteRichSelection delegates to a beforeinput-only page", async () => {
+        if (typeof InputEvent === "undefined") return
+        const e = editor("<p>alpha</p>")
+        caretAt(e.querySelector("p").firstChild, 1)
+        e.addEventListener("beforeinput", event => {
+            event.preventDefault()
+            e.innerHTML = "<p>lpha</p>"
+        })
+        const native = jest.fn(() => true)
+        await expect(deleteRichSelection(e, native)).resolves.toBe(true)
+        expect(native).not.toHaveBeenCalled()
     })
 })
