@@ -405,6 +405,19 @@ describe("rich editors", () => {
         expect(document.getSelection().focusOffset).toBe(0)
     })
 
+    test("line mode resolves the editor that actually holds the caret", () => {
+        document.body.innerHTML =
+            '<div contenteditable="true" id="first"><p>alpha</p></div>' +
+            '<div contenteditable="true" id="second"><p>beta</p><p>gamma</p></div>'
+        const first = document.getElementById("first")
+        const second = document.getElementById("second")
+        caretAt(second.querySelector("p").firstChild, 1)
+        expect(visual_line_start(first)).toBe(true)
+        expect(document.getSelection().toString()).toContain("beta")
+        expect(visual_line_next(first)).toBe(true)
+        expect(document.getSelection().toString()).toContain("gamma")
+    })
+
     test("line mode splits hard breaks and block boundaries", () => {
         const editor = paragraphEditor(
             "<p><strong>8. Testing Notes</strong><br>Create, edit and delete rows.</p>" +

@@ -94,11 +94,31 @@ export function lineIndexAt(
         line.block === block && offset >= line.start && offset <= line.end)
 }
 
+/** The editor element the current selection belongs to. Notion can leave
+ * the recorded focus target on an overlay or a replaced twin leaf while
+ * the real caret lives in another block; selection-anchored commands must
+ * use the element that actually contains the caret. */
+export function caretEditor(e: HTMLElement): HTMLElement {
+    const selection = e.ownerDocument.getSelection()
+    const node = selection?.focusNode || selection?.anchorNode
+    if (!node || e.contains(node)) return e
+    // An element-level selection around the editor still belongs to it.
+    if (node.nodeType === Node.ELEMENT_NODE && (node as Node).contains(e)) return e
+    const element = node.nodeType === Node.ELEMENT_NODE
+        ? node as HTMLElement
+        : node.parentElement
+    if (!element) return e
+    return element.closest<HTMLElement>('[data-content-editable-leaf="true"]')
+        || element.closest<HTMLElement>('[contenteditable="true"]')
+        || e
+}
+
 /** The logical line containing the caret, or null outside an editor. */
 export function caretLine(e: HTMLElement): EditorLine | null {
-    const model = blockCaret(e)
+    const editor = caretEditor(e)
+    const model = blockCaret(editor)
     if (!model) return null
-    const lines = editorLines(e)
+    const lines = editorLines(editor)
     const index = lineIndexAt(lines, model.block, model.textOffset)
     return index < 0 ? null : lines[index]
 }
