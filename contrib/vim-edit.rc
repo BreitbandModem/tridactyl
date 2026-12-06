@@ -94,8 +94,7 @@ bind --mode=input O vim.open_above
 bind --mode=input v mode editorvisual
 bind --mode=input V vim.visual_line_start
 
-# Slack's formatting toolbar needs the composer focused. Open hints from visual
-# mode, then focusinput (gi) returns to the editor and input mode afterwards.
+# Open hints from visual mode, then focusinput (gi) returns to the editor and input mode.
 bind --mode=editorvisual f composite hint ; focusinput
 bind --mode=editorvisualline f composite hint ; focusinput
 
@@ -105,7 +104,3 @@ colourscheme vimstatus
 # Native editor history. Firefox may reserve Ctrl+R for Reload, so disable it in the settings.
 bind --mode=input u vim.undo
 bind --mode=input <C-r> vim.redo
-
-# Jira Cloud uses its own Ctrl+Y handler; native execCommand redo misses it.
-# This synthetic page key works in the tested Jira editor but may be site-version-specific.
-bindurl ^https://[^/]*[.]atlassian[.]net/ --mode=input <C-r> keyfeed --page <C-y>
