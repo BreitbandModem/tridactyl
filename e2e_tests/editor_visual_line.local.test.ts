@@ -1,8 +1,7 @@
 import { createServer } from "http"
 import { AddressInfo } from "net"
-import { By, Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
+import { Key } from "selenium-webdriver"
+import { EditorSession } from "./editor_session"
 
 jest.setTimeout(35000)
 
@@ -11,81 +10,102 @@ const server = createServer((_request, response) => {
     response.end('<!doctype html><div contenteditable="true" id="rich"><h2>Title</h2><p><strong>alpha</strong></p><p><br></p><p>omega</p></div><textarea id="plain"></textarea>')
 })
 
+let session: EditorSession
+let url: string
+
 beforeAll(async () => {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    session = await EditorSession.start()
 })
 afterAll(async () => {
+    await session.stop()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
 })
-afterEach(quitDrivers)
+afterEach(() => session.reset())
 
-async function openEditor(driver: Driver, id: string) {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "V", "composite vim.visual_line_start ; mode editorvisualline")
-            await tri.config.set("inputmaps", "<Escape>", "composite unfocus | mode normal")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id(id)).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+async function openEditor(id: string) {
+    await session.config({
+        V: "composite vim.visual_line_start ; mode editorvisualline",
+        "<Escape>": "composite unfocus | mode normal",
+    })
+    await session.open(url, id)
+}
+
+const startVisualLine = async () => {
+    await session.press("V")
+    await session.waitForMode("editorvisualline")
+}
+
+const bounds = () => session.execute<[number, number, number, number]>(`
+    const editor = document.getElementById("rich")
+    const selection = document.getSelection(), range = selection.getRangeAt(0)
+    if (range.startContainer !== editor || range.endContainer !== editor) return [-1, -1, -1, -1]
+    return [range.startOffset, range.endOffset, selection.anchorOffset, selection.focusOffset]
+`)
+
+const waitForBounds = async (expected: [number, number, number, number]) => {
+    await session.waitFor(`rich bounds ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await bounds()) === JSON.stringify(expected))
+    expect(await bounds()).toEqual(expected)
+}
+
+const textareaSelection = () => session.execute<[number, number, string]>(`
+    const editor = document.getElementById("plain")
+    return [editor.selectionStart, editor.selectionEnd, editor.selectionDirection]
+`)
+
+const waitForSelection = async (expected: [number, number, string]) => {
+    await session.waitFor(`textarea selection ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await textareaSelection()) === JSON.stringify(expected))
+    expect(await textareaSelection()).toEqual(expected)
 }
 
 test("V selects whole rich-text blocks across a heading and empty paragraph", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    const html = await driver.executeScript<string>(`
+    await openEditor("rich")
+    const html = await session.execute<string>(`
         const editor = document.getElementById("rich")
         const text = editor.querySelector("strong").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return editor.innerHTML
     `)
-    const bounds = () => driver.executeScript<[number, number, number, number]>(`
-        const editor = document.getElementById("rich")
-        const selection = document.getSelection(), range = selection.getRangeAt(0)
-        if (range.startContainer !== editor || range.endContainer !== editor) return [-1, -1, -1, -1]
-        return [range.startOffset, range.endOffset, selection.anchorOffset, selection.focusOffset]
-    `)
-    await driver.actions().sendKeys("V").perform()
-    expect(await bounds()).toEqual([1, 2, 1, 2])
-    await driver.actions().sendKeys("j", "j").perform()
-    expect(await bounds()).toEqual([1, 4, 1, 4])
-    await driver.actions().sendKeys("k", "k", "k").perform()
-    expect(await bounds()).toEqual([0, 2, 2, 0])
+    await startVisualLine()
+    await waitForBounds([1, 2, 1, 2])
+    await session.press("j", "j")
+    await waitForBounds([1, 4, 1, 4])
+    await session.press("k", "k", "k")
+    await waitForBounds([0, 2, 2, 0])
     // Leaving visual line mode deselects into the focus line's start.
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await driver.executeScript<[boolean, string, number]>(`
-        const selection = document.getSelection()
-        return [
-            selection.isCollapsed,
-            selection.focusNode ? selection.focusNode.textContent : null,
-            selection.focusOffset,
-        ]
-    `)).toEqual([true, "Title", 0])
-    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(html)
+    await session.press(Key.ESCAPE)
+    await session.waitFor("the caret in the heading", async () => {
+        const [collapsed, text, offset] = await session.execute<[boolean, string | null, number]>(`
+            const selection = document.getSelection()
+            return [
+                selection.isCollapsed,
+                selection.focusNode ? selection.focusNode.textContent : null,
+                selection.focusOffset,
+            ]
+        `)
+        return collapsed && text === "Title" && offset === 0
+    })
+    expect(await session.html("rich")).toBe(html)
 })
 
 test("V selects complete textarea lines, including their newline", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const editor = document.getElementById("plain")
         editor.value = "alpha\\nbeta\\ngamma"
         editor.setSelectionRange(8, 8)
     `)
-    const selection = () => driver.executeScript<[number, number, string]>(`
-        const editor = document.getElementById("plain")
-        return [editor.selectionStart, editor.selectionEnd, editor.selectionDirection]
-    `)
-    await driver.actions().sendKeys("V").perform()
-    expect(await selection()).toEqual([6, 11, "forward"])
-    await driver.actions().sendKeys("j").perform()
-    expect(await selection()).toEqual([6, 16, "forward"])
-    await driver.actions().sendKeys("k", "k").perform()
-    expect(await selection()).toEqual([0, 11, "backward"])
+    await startVisualLine()
+    await waitForSelection([6, 11, "forward"])
+    await session.press("j")
+    await waitForSelection([6, 16, "forward"])
+    await session.press("k", "k")
+    await waitForSelection([0, 11, "backward"])
     // Leaving visual line mode deselects into the focus line's start.
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    expect(await selection()).toEqual([0, 0, "forward"])
-    expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("alpha\nbeta\ngamma")
+    await session.press(Key.ESCAPE)
+    await waitForSelection([0, 0, "forward"])
+    expect(await session.text("plain")).toBe("alpha\nbeta\ngamma")
 })

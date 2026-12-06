@@ -1,8 +1,6 @@
 import { createServer } from "http"
 import { AddressInfo } from "net"
-import { By, Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
+import { EditorSession } from "./editor_session"
 
 jest.setTimeout(35000)
 
@@ -16,79 +14,79 @@ const server = createServer((_request, response) => {
     response.end('<!doctype html><div contenteditable="true" id="rich"><p>alpha</p><p><br></p><p>omega</p></div><textarea id="plain"></textarea>')
 })
 
+let session: EditorSession
+let url: string
+
 beforeAll(async () => {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    session = await EditorSession.start()
 })
 afterAll(async () => {
+    await session.stop()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
 })
-afterEach(quitDrivers)
+afterEach(() => session.reset())
 
-async function openEditor(driver: Driver, id: string) {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "c", "vim.operator_start c")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id(id)).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+async function openEditor(id: string) {
+    await session.config({ c: "vim.operator_start c" })
+    await session.open(url, id)
+}
+
+const paragraphs = () => session.texts("rich", "p")
+
+const waitForParagraphs = async (expected: string[]) => {
+    await session.waitFor(`paragraphs ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await paragraphs()) === JSON.stringify(expected))
+    expect(await paragraphs()).toEqual(expected)
+}
+
+const startChange = async () => {
+    await session.press("c")
+    await session.waitForMode("editoroperator")
+    await session.press("c")
+    await session.waitForMode("insert")
 }
 
 test("cc empties the line and enters insert mode for its replacement", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.querySelector("#rich p").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return true
     `)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string[]>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent)'))
-        .toEqual(["", "", "omega"])
-    await driver.actions().sendKeys("N", "E", "W").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string[]>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent)'))
-        .toEqual(["NEW", "", "omega"])
+    await startChange()
+    await waitForParagraphs(["", "", "omega"])
+    await session.press("N", "E", "W")
+    await waitForParagraphs(["NEW", "", "omega"])
 })
 
 test("cc on an empty line enters insert mode and keeps the line's break", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const empty = document.querySelectorAll("#rich p")[1]
         document.getSelection().setBaseAndExtent(empty, 0, empty, 0)
         return true
     `)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(150)
-    await driver.actions().sendKeys("X").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string[]>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent)'))
-        .toEqual(["alpha", "X", "omega"])
+    await startChange()
+    await session.press("X")
+    await waitForParagraphs(["alpha", "X", "omega"])
 })
 
 test("cc empties a textarea line and enters insert mode", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "alpha\\nbeta\\ngamma"
         plain.setSelectionRange(7, 7)
         return true
     `)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("c").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return document.getElementById("plain").value')).toBe("alpha\n\ngamma")
-    await driver.actions().sendKeys("N", "E", "W").perform()
-    await driver.sleep(150)
-    expect(await driver.executeScript<string>('return document.getElementById("plain").value')).toBe("alpha\nNEW\ngamma")
+    await startChange()
+    await session.waitFor("the textarea line to empty", async () =>
+        (await session.text("plain")) === "alpha\n\ngamma")
+    expect(await session.text("plain")).toBe("alpha\n\ngamma")
+    await session.press("N", "E", "W")
+    await session.waitFor("the replacement text", async () =>
+        (await session.text("plain")) === "alpha\nNEW\ngamma")
+    expect(await session.text("plain")).toBe("alpha\nNEW\ngamma")
 })
