@@ -51,7 +51,7 @@ function visualSelectionBlocks(e: HTMLElement): HTMLElement[] {
     const blocks = editorBlocks(e)
     const state = lineSelections.get(e)
     if (state) {
-        const lines = editorLines(state.root || caretEditor(e))
+        const lines = state.lines || editorLines(state.root || caretEditor(e))
         const { first, last } = lineSelectionBounds(state, lines.length)
         const targets: HTMLElement[] = []
         for (let i = first; i <= last; i++) {
