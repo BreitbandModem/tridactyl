@@ -123,6 +123,34 @@ export function caretLine(e: HTMLElement): EditorLine | null {
     return index < 0 ? null : lines[index]
 }
 
+/** The lines around the caret and the caret's index in them. The normal
+ * path is the leaf-block model; the fallback covers editors such as
+ * Notion leaves that carry direct text outside any leaf-block descendant,
+ * which makes blockCaret() reject an otherwise valid caret. */
+export interface EditorLineCaret {
+    lines: EditorLine[]
+    index: number
+}
+
+export function editorLineAtCaret(e: HTMLElement): EditorLineCaret | null {
+    const model = blockCaret(e)
+    const lines = editorLines(e)
+    if (model) {
+        const index = lineIndexAt(lines, model.block, model.textOffset)
+        if (index >= 0) return { lines, index }
+    }
+    const selection = e.ownerDocument.getSelection()
+    const focusNode = selection?.focusNode
+    const node = focusNode || selection?.anchorNode
+    if (!node || !e.contains(node)) return null
+    const offset = focusNode ? selection.focusOffset : selection.anchorOffset
+    const fallback = buildBlockText(e, { node, offset })
+    if (fallback.caretTextOffset < 0) return null
+    const fallbackLines = blockLines(e)
+    const index = lineIndexAt(fallbackLines, e, fallback.caretTextOffset)
+    return index < 0 ? null : { lines: fallbackLines, index }
+}
+
 /** The DOM point immediately after the hard break at `offset` in a block's
  * raw text. blockPointToDom maps a break offset to the point before it;
  * line starts and the end of a linewise span need the point after it. */

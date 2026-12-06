@@ -418,6 +418,16 @@ describe("rich editors", () => {
         expect(document.getSelection().toString()).toContain("gamma")
     })
 
+    test("line mode falls back to direct editor text outside leaf blocks", () => {
+        document.body.innerHTML =
+            '<div contenteditable="true" id="editor">a long wrapped line<div></div></div>'
+        const editor = document.getElementById("editor")
+        const text = editor.firstChild as Text
+        caretAt(text, 5)
+        expect(visual_line_start(editor)).toBe(true)
+        expect(document.getSelection().toString()).toContain("a long wrapped line")
+    })
+
     test("line mode splits hard breaks and block boundaries", () => {
         const editor = paragraphEditor(
             "<p><strong>8. Testing Notes</strong><br>Create, edit and delete rows.</p>" +
