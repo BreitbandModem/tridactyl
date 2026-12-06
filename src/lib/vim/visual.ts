@@ -511,6 +511,8 @@ export interface LineSelection {
      * leaf DOM around the selection, so re-deriving lines mid-selection is
      * less reliable than keeping the starting structure. */
     lines?: EditorLine[]
+    /** The lines came from a multi-root editor such as Notion. */
+    multiRoot?: boolean
 }
 
 export const lineSelections = new WeakMap<HTMLElement, LineSelection>()
@@ -560,12 +562,19 @@ function renderLineSelection(e: HTMLElement): boolean {
         const first = lines[bounds.first]
         const last = lines[bounds.last]
         if (!first || !last) return false
-        const start = first.wholeBlock
-            ? boundary(first.block, false)
-            : lineWiseStart(first)
-        const end = last.wholeBlock
-            ? boundary(last.block, true)
-            : lineWiseEnd(last)
+        // Notion can refuse an element-level range around its only editable
+        // leaf. A single selected whole line is safer as a text range.
+        const textLine = state.multiRoot && first === last && first.wholeBlock
+        const start = textLine
+            ? lineContentStart(first)
+            : first.wholeBlock
+                ? boundary(first.block, false)
+                : lineWiseStart(first)
+        const end = textLine
+            ? lineContentEnd(last)
+            : last.wholeBlock
+                ? boundary(last.block, true)
+                : lineWiseEnd(last)
         if (backward) selection.setBaseAndExtent(...end, ...start)
         else selection.setBaseAndExtent(...start, ...end)
         return true
@@ -588,7 +597,7 @@ function renderLineSelection(e: HTMLElement): boolean {
 function visualLineStructure(
     e: HTMLElement,
     editor: HTMLElement,
-): { lines: EditorLine[]; index: number } | null {
+): { lines: EditorLine[]; index: number; multiRoot?: boolean } | null {
     const blocks = siteLineBlocks(e)
     if (blocks?.length) {
         const lines = blocks.flatMap(blockLines)
@@ -596,7 +605,7 @@ function visualLineStructure(
         if (caret) {
             const line = caret.lines[caret.index]
             const index = lineIndexAt(lines, line.block, line.start)
-            if (index >= 0) return { lines, index }
+            if (index >= 0) return { lines, index, multiRoot: true }
         }
     }
     return editorLineAtCaret(editor)
@@ -607,12 +616,14 @@ export function visual_line_start(e: HTMLElement): boolean {
     if (!e) return false
     let index = 0
     let lines: EditorLine[] | undefined
+    let multiRoot = false
     const editor = caretEditor(e)
     if (editor.isContentEditable) {
         const lineCaret = visualLineStructure(e, editor)
         if (!lineCaret) return false
         index = lineCaret.index
         lines = lineCaret.lines
+        multiRoot = !!lineCaret.multiRoot
     } else {
         index = applyToElem(editor, input => {
             if (!isTextInput(input)) return -1
@@ -621,7 +632,7 @@ export function visual_line_start(e: HTMLElement): boolean {
         })
         if (index < 0) return false
     }
-    const state: LineSelection = { anchor: index, focus: index, root: editor, lines }
+    const state: LineSelection = { anchor: index, focus: index, root: editor, lines, multiRoot }
     lineSelections.set(e, state)
     activeLineSelection = { document: editor.ownerDocument, state }
     return renderLineSelection(e)
