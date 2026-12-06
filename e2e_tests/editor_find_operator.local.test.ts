@@ -1,7 +1,6 @@
-import { By, Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
-import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
+import { Key } from "selenium-webdriver"
+import { EditorSession } from "./editor_session"
+import { EditorPages } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -21,182 +20,183 @@ const pages = new EditorPages({
         <textarea id="plain"></textarea>`,
 })
 
-beforeAll(() => pages.listen())
-afterAll(() => pages.close())
-afterEach(quitDrivers)
+let session: EditorSession
 
-async function openEditor(driver: Driver, id = "rich") {
-    await setEditorConfig(driver, {
-        d: "vim.operator_start d",
-        c: "vim.operator_start c",
-        y: "vim.operator_start y",
-        x: "vim.delete_under_caret",
-        p: "vim.put_after",
-        P: "vim.put_before",
-    }, { inputmodeblockunmapped: "true" })
-    await openEditorPage(driver, pages.url("/"), id)
+beforeAll(async () => {
+    await pages.listen()
+    session = await EditorSession.start()
+})
+afterAll(async () => {
+    await session.stop()
+    await pages.close()
+})
+afterEach(() => session.reset())
+
+async function openEditor(id = "rich") {
+    await session.config(
+        {
+            d: "vim.operator_start d",
+            c: "vim.operator_start c",
+            y: "vim.operator_start y",
+            x: "vim.delete_under_caret",
+            p: "vim.put_after",
+            P: "vim.put_before",
+        },
+        { inputmodeblockunmapped: "true" },
+    )
+    await session.open(pages.url("/"), id)
 }
 
-const place = (driver: Driver, id: string, offset: number) => driver.executeScript(`
+const place = (id: string, offset: number) => session.execute(`
     const node = document.getElementById(${JSON.stringify(id)}).firstChild
     document.getSelection().setBaseAndExtent(node, ${offset}, node, ${offset})
     return true
 `)
 
-const lineText = (driver: Driver, id: string) =>
-    driver.executeScript<string>(`
-        return document.getElementById(${JSON.stringify(id)}).textContent.replace(/\\u00a0/g, " ")
-    `)
+const lineText = (id: string) => session.execute<string>(`
+    return document.getElementById(${JSON.stringify(id)}).textContent.replace(/\\u00a0/g, " ")
+`)
+
+const waitForLine = async (id: string, expected: string) => {
+    await session.waitFor(`#${id} to become ${JSON.stringify(expected)}`, async () =>
+        (await lineText(id)) === expected)
+    expect(await lineText(id)).toBe(expected)
+}
+
+const startOperator = async (key: "c" | "d" | "y") => {
+    await session.press(key)
+    await session.waitForMode("editoroperator")
+}
+
+const startCapture = async (key: "f" | "t" | "F" | "T") => {
+    await session.press(key)
+    await session.waitForMode("editorchar")
+}
 
 test("dfx deletes through the character in rich text", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "line", 0)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "line")).toBe(" beta gamma")
+    await openEditor()
+    await place("line", 0)
+    await startOperator("d")
+    await startCapture("f")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForLine("line", " beta gamma")
 })
 
 test("dtx deletes up to the character", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "line", 0)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("t").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "line")).toBe("a beta gamma")
+    await openEditor()
+    await place("line", 0)
+    await startOperator("d")
+    await startCapture("t")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForLine("line", "a beta gamma")
 })
 
 test("dfx with the target adjacent deletes both characters, as Vim", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "adj", 0)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("x").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "adj")).toBe("b")
+    await openEditor()
+    await place("adj", 0)
+    await startOperator("d")
+    await startCapture("f")
+    await session.press("x")
+    await session.waitForMode("input")
+    await waitForLine("adj", "b")
 })
 
 test("dFx deletes backwards through the character", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "line", 9)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("F").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "line")).toBe("alph gamma")
+    await openEditor()
+    await place("line", 9)
+    await startOperator("d")
+    await startCapture("F")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForLine("line", "alph gamma")
 })
 
 test("dTx deletes backwards up to the character", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "line", 9)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("T").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "line")).toBe("alpha gamma")
+    await openEditor()
+    await place("line", 9)
+    await startOperator("d")
+    await startCapture("T")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForLine("line", "alpha gamma")
 })
 
 test("yfx yanks the same range and leaves the caret alone", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "line", 0)
-    await driver.actions().sendKeys("y").perform()
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(200)
+    await openEditor()
+    await place("line", 0)
+    await startOperator("y")
+    await startCapture("f")
+    await session.press("a")
+    await session.waitForMode("input")
     // Nothing deleted, and P pastes the yanked "alpha" at the caret.
-    expect(await lineText(driver, "line")).toBe("alpha beta gamma")
-    await driver.actions().sendKeys("P").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "line")).toBe("alphaalpha beta gamma")
+    expect(await lineText("line")).toBe("alpha beta gamma")
+    await session.press("P")
+    await waitForLine("line", "alphaalpha beta gamma")
 })
 
 test("cfx deletes the range and enters insert mode at its start", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "line", 0)
-    await driver.actions().sendKeys("c").perform()
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(200)
-    await driver.actions().sendKeys("X").perform()
-    await driver.sleep(150)
-    expect(await lineText(driver, "line")).toBe("X beta gamma")
+    await openEditor()
+    await place("line", 0)
+    await startOperator("c")
+    await startCapture("f")
+    await session.press("a")
+    await session.waitForMode("insert")
+    await session.press("X")
+    await waitForLine("line", "X beta gamma")
 })
 
 test("dtx with the target adjacent aborts and cancels the operator", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "adj", 0)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("t").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("x").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "adj")).toBe("axb")
+    await openEditor()
+    await place("adj", 0)
+    await startOperator("d")
+    await startCapture("t")
+    await session.press("x")
+    await session.waitForMode("input")
+    expect(await lineText("adj")).toBe("axb")
     // The abort returned to input mode with no operator pending.
-    await driver.actions().sendKeys("x").perform()
-    await driver.sleep(150)
-    expect(await lineText(driver, "adj")).toBe("xb")
+    await session.press("x")
+    await waitForLine("adj", "xb")
 })
 
 test("a missing target aborts and cancels the operator", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "miss", 0)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("z").perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "miss")).toBe("abc")
-    await driver.actions().sendKeys("x").perform()
-    await driver.sleep(150)
-    expect(await lineText(driver, "miss")).toBe("bc")
+    await openEditor()
+    await place("miss", 0)
+    await startOperator("d")
+    await startCapture("f")
+    await session.press("z")
+    await session.waitForMode("input")
+    expect(await lineText("miss")).toBe("abc")
+    await session.press("x")
+    await waitForLine("miss", "bc")
 })
 
 test("Escape cancels both the capture and the pending operator", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await place(driver, "esc", 0)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    await driver.sleep(200)
-    expect(await lineText(driver, "esc")).toBe("abc")
-    await driver.actions().sendKeys("x").perform()
-    await driver.sleep(150)
-    expect(await lineText(driver, "esc")).toBe("bc")
+    await openEditor()
+    await place("esc", 0)
+    await startOperator("d")
+    await startCapture("f")
+    await session.press(Key.ESCAPE)
+    await session.waitForMode("input")
+    expect(await lineText("esc")).toBe("abc")
+    await session.press("x")
+    await waitForLine("esc", "bc")
 })
 
 test("dfx works in a textarea", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const editor = document.getElementById("plain")
         editor.value = "alpha beta"
         editor.setSelectionRange(0, 0)
         return true
     `)
-    await driver.actions().sendKeys("d").perform()
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(200)
-    expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe(" beta")
+    await startOperator("d")
+    await startCapture("f")
+    await session.press("a")
+    await session.waitForMode("input")
+    await session.waitFor("textarea edit", async () =>
+        (await session.text("plain")) === " beta")
+    expect(await session.text("plain")).toBe(" beta")
 })

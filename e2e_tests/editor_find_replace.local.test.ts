@@ -1,7 +1,6 @@
-import { By, Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
-import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
+import { Key } from "selenium-webdriver"
+import { EditorSession } from "./editor_session"
+import { EditorPages } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -21,261 +20,271 @@ const pages = new EditorPages({
         <textarea id="plain"></textarea>`,
 })
 
-beforeAll(() => pages.listen())
-afterAll(() => pages.close())
-afterEach(quitDrivers)
+let session: EditorSession
 
-async function openEditor(driver: Driver, id: string) {
-    await setEditorConfig(driver, {
-        f: "vim.find",
-        t: "vim.till",
-        F: "vim.find_backward",
-        T: "vim.till_backward",
-        ";": "vim.find_repeat",
-        ",": "vim.find_repeat_reverse",
-        r: "vim.replace",
-        h: "vim.backward_char",
-    }, { inputmodeblockunmapped: "true" })
-    await openEditorPage(driver, pages.url("/"), id)
+beforeAll(async () => {
+    await pages.listen()
+    session = await EditorSession.start()
+})
+afterAll(async () => {
+    await session.stop()
+    await pages.close()
+})
+afterEach(() => session.reset())
+
+async function openEditor(id: string) {
+    await session.config(
+        {
+            f: "vim.find",
+            t: "vim.till",
+            F: "vim.find_backward",
+            T: "vim.till_backward",
+            ";": "vim.find_repeat",
+            ",": "vim.find_repeat_reverse",
+            r: "vim.replace",
+            h: "vim.backward_char",
+        },
+        { inputmodeblockunmapped: "true" },
+    )
+    await session.open(pages.url("/"), id)
 }
 
-const focus = (driver: Driver) => driver.executeScript<[string, number]>(`
+const focus = () => session.execute<[string, number]>(`
     const selection = document.getSelection()
     return [selection.focusNode.textContent, selection.focusOffset]
 `)
 
+const waitForFocus = async (expected: [string, number]) => {
+    await session.waitFor(`caret ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await focus()) === JSON.stringify(expected))
+    expect(await focus()).toEqual(expected)
+}
+
+const plainSelection = () => session.execute<[number, number]>(
+    'return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]')
+
+const waitForPlainSelection = async (expected: [number, number]) => {
+    await session.waitFor(`textarea selection ${expected}`, async () =>
+        JSON.stringify(await plainSelection()) === JSON.stringify(expected))
+    expect(await plainSelection()).toEqual(expected)
+}
+
+const startCapture = async (key: string) => {
+    await session.press(key)
+    await session.waitForMode("editorchar")
+}
+
 test("f jumps within the line, ; repeats and , reverses", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.getElementById("line").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return true
     `)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 4])
-    await driver.actions().sendKeys(";").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 9])
-    await driver.actions().sendKeys(",").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 4])
+    await startCapture("f")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForFocus(["alpha Beta gamma", 4])
+    await session.press(";")
+    await waitForFocus(["alpha Beta gamma", 9])
+    await session.press(",")
+    await waitForFocus(["alpha Beta gamma", 4])
 })
 
 test("t stops before the character, F and T search backward", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.getElementById("line").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return true
     `)
-    await driver.actions().sendKeys("t").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 3])
-    await driver.executeScript(`
+    await startCapture("t")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForFocus(["alpha Beta gamma", 3])
+    await session.execute(`
         const text = document.getElementById("line").firstChild
         document.getSelection().setBaseAndExtent(text, 9, text, 9)
         return true
     `)
-    await driver.actions().sendKeys("F").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 4])
-    await driver.executeScript(`
+    await startCapture("F")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForFocus(["alpha Beta gamma", 4])
+    await session.execute(`
         const text = document.getElementById("line").firstChild
         document.getSelection().setBaseAndExtent(text, 9, text, 9)
         return true
     `)
-    await driver.actions().sendKeys("T").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 5])
+    await startCapture("T")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForFocus(["alpha Beta gamma", 5])
 })
 
 test("finds stay on the logical line and a miss leaves the caret and mode alone", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const second = [...document.getElementById("broken").childNodes]
             .find(node => node.nodeType === 3 && node.textContent.includes("three"))
         document.getSelection().setBaseAndExtent(second, 1, second, 1)
         return true
     `)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("e").perform()
-    expect(await focus(driver)).toEqual(["three four", 3])
+    await startCapture("f")
+    await session.press("e")
+    await session.waitForMode("input")
+    await waitForFocus(["three four", 3])
     // No t after the caret on this line: a miss keeps the position.
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("t").perform()
-    expect(await focus(driver)).toEqual(["three four", 3])
+    await startCapture("f")
+    await session.press("t")
+    await session.waitForMode("input")
+    await waitForFocus(["three four", 3])
     // The miss ended the capture: h moves again.
-    await driver.actions().sendKeys("h").perform()
-    expect(await focus(driver)).toEqual(["three four", 2])
+    await session.press("h")
+    await waitForFocus(["three four", 2])
 })
 
 test("an uppercase target captures through Shift", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.getElementById("line").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return true
     `)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("B").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 6])
+    await startCapture("f")
+    await session.press("B")
+    await session.waitForMode("input")
+    await waitForFocus(["alpha Beta gamma", 6])
 })
 
 test("r replaces the character under the caret and keeps formatting", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.getElementById("strong").firstChild
         document.getSelection().setBaseAndExtent(text, 1, text, 1)
         return true
     `)
-    await driver.actions().sendKeys("r").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("Q").perform()
-    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML'))
-        .toContain('<strong id="strong">bQld</strong> tail')
+    await startCapture("r")
+    await session.press("Q")
+    await session.waitForMode("input")
+    await session.waitFor("the replaced character", async () =>
+        (await session.html("rich")).includes('<strong id="strong">bQld</strong> tail'))
+    expect(await session.html("rich")).toContain('<strong id="strong">bQld</strong> tail')
 })
 
 test("r declines on a hard break and returns to input mode", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    const before = await driver.executeScript<string>(`
+    await openEditor("rich")
+    const before = await session.execute<string>(`
         const text = document.getElementById("hard").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return document.getElementById("rich").innerHTML
     `)
-    await driver.actions().sendKeys("r").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("X").perform()
-    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(before)
-    await driver.actions().sendKeys("h").perform()
-    expect(await focus(driver)).toEqual(["ab", 1])
+    await startCapture("r")
+    await session.press("X")
+    await session.waitForMode("input")
+    expect(await session.html("rich")).toBe(before)
+    await session.press("h")
+    await waitForFocus(["ab", 1])
 })
 
 test("Escape and non-character keys cancel the capture", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    const before = await driver.executeScript<string>(`
+    await openEditor("rich")
+    const before = await session.execute<string>(`
         const text = document.getElementById("line").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return document.getElementById("rich").innerHTML
     `)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys(Key.ESCAPE).perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys(Key.ENTER).perform()
-    await driver.sleep(60)
-    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(before)
-    await driver.actions().sendKeys("h").perform()
-    expect(await focus(driver)).toEqual(["alpha Beta gamma", 1])
+    await startCapture("f")
+    await session.press(Key.ESCAPE)
+    await session.waitForMode("input")
+    await startCapture("f")
+    await session.press(Key.ENTER)
+    await session.waitForMode("input")
+    expect(await session.html("rich")).toBe(before)
+    await session.press("h")
+    await waitForFocus(["alpha Beta gamma", 1])
 })
 
 test("f walks forward with ; and , keeps walking backward past the start", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "a.b.c.d.e.f"
         plain.setSelectionRange(4, 4)
         return true
     `)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys(".").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([5, 5])
-    await driver.actions().sendKeys(";").perform()
-    await driver.actions().sendKeys(";").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([9, 9])
+    await startCapture("f")
+    await session.press(".")
+    await session.waitForMode("input")
+    await waitForPlainSelection([5, 5])
+    await session.press(";")
+    await session.press(";")
+    await waitForPlainSelection([9, 9])
     // Every , continues backward, past the original starting point 4.
-    await driver.actions().sendKeys(",").perform()
-    await driver.actions().sendKeys(",").perform()
-    await driver.actions().sendKeys(",").perform()
-    await driver.actions().sendKeys(",").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([1, 1])
+    await session.press(",", ",", ",", ",")
+    await waitForPlainSelection([1, 1])
 })
 
 test("F walks backward with ; and , keeps walking forward past the start", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "a.b.c.d.e.f"
         plain.setSelectionRange(6, 6)
         return true
     `)
-    await driver.actions().sendKeys("F").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys(".").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([5, 5])
+    await startCapture("F")
+    await session.press(".")
+    await session.waitForMode("input")
+    await waitForPlainSelection([5, 5])
     // Every , continues forward; the first already passes the original
     // starting point 6.
-    await driver.actions().sendKeys(",").perform()
-    await driver.actions().sendKeys(",").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([9, 9])
+    await session.press(",", ",")
+    await waitForPlainSelection([9, 9])
 })
 
 test("find and replace work in textareas", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "alpha beta"
         plain.setSelectionRange(2, 2)
         return true
     `)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("a").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([4, 4])
-    await driver.actions().sendKeys(";").perform()
-    expect(await driver.executeScript<[number, number]>('return [document.getElementById("plain").selectionStart, document.getElementById("plain").selectionEnd]'))
-        .toEqual([9, 9])
-    await driver.actions().sendKeys("r").perform()
-    await driver.sleep(60)
-    await driver.actions().sendKeys("X").perform()
-    expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("alpha betX")
+    await startCapture("f")
+    await session.press("a")
+    await session.waitForMode("input")
+    await waitForPlainSelection([4, 4])
+    await session.press(";")
+    await waitForPlainSelection([9, 9])
+    await startCapture("r")
+    await session.press("X")
+    await session.waitForMode("input")
+    await session.waitFor("the replaced character", async () =>
+        (await session.text("plain")) === "alpha betX")
+    expect(await session.text("plain")).toBe("alpha betX")
 })
 
 test("the indicator and field ring show editorchar while a find waits", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.getElementById("line").firstChild
         document.getSelection().setBaseAndExtent(text, 2, text, 2)
         return true
     `)
-    await driver.actions().sendKeys("f").perform()
-    await driver.sleep(120)
+    await startCapture("f")
     // One-key capture is its own mode, not insert: the indicator's
     // class and the focused editor's colour follow it.
-    expect(await driver.executeScript<[string, string]>(`
+    expect(await session.execute<[string, string]>(`
         const indicator = document.querySelector(".TridactylStatusIndicator")
         return [
             document.documentElement.dataset.tridactylFieldMode || "",
             indicator ? indicator.className : "",
         ]
     `)).toEqual(["editorchar", expect.stringContaining("TridactylModeeditorchar")])
-    await driver.actions().sendKeys("a").perform()
-    await driver.sleep(60)
-    expect(await driver.executeScript<string>('return document.documentElement.dataset.tridactylFieldMode || ""'))
-        .toBe("input")
+    await session.press("a")
+    await session.waitForMode("input")
+    expect(await session.execute<string>(
+        'return document.documentElement.dataset.tridactylFieldMode || ""',
+    )).toBe("input")
 })

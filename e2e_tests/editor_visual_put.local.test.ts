@@ -1,7 +1,6 @@
-import { By, Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
-import { EditorPages, openEditorPage, setEditorConfig } from "./editor_fixture"
+import { Key } from "selenium-webdriver"
+import { EditorSession } from "./editor_session"
+import { EditorPages } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
@@ -15,175 +14,184 @@ const pages = new EditorPages({
     "/only": '<!doctype html><div contenteditable="true" id="rich"><p>alpha beta</p></div><textarea id="plain"></textarea>',
 })
 
-beforeAll(() => pages.listen())
-afterAll(() => pages.close())
-afterEach(quitDrivers)
+let session: EditorSession
 
-async function openEditor(driver: Driver, path = "/") {
-    await setEditorConfig(driver, {
-        y: "vim.operator_start y",
-        Y: "vim.yank_to_line_end",
-        v: "mode editorvisual",
-        V: "vim.visual_line_start",
-    }, { inputmodeblockunmapped: "true" })
-    await openEditorPage(driver, pages.url(path))
+beforeAll(async () => {
+    await pages.listen()
+    session = await EditorSession.start()
+})
+afterAll(async () => {
+    await session.stop()
+    await pages.close()
+})
+afterEach(() => session.reset())
+
+async function openEditor(path = "/") {
+    await session.config(
+        {
+            y: "vim.operator_start y",
+            Y: "vim.yank_to_line_end",
+            v: "mode editorvisual",
+            V: "vim.visual_line_start",
+        },
+        { inputmodeblockunmapped: "true" },
+    )
+    await session.open(pages.url(path))
 }
 
-async function primeRegister(driver: Driver, linewise: boolean) {
-    await driver.findElement(By.id("plain")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
-    await driver.executeScript(`
+async function primeRegister(linewise: boolean) {
+    await session.focus("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "NEW"
         plain.setSelectionRange(0, 0)
         return true
     `)
     if (linewise) {
-        await driver.actions().sendKeys("y").perform()
-        await driver.sleep(60)
-        await driver.actions().sendKeys("y").perform()
+        await session.press("y")
+        await session.waitForMode("editoroperator")
+        await session.press("y")
     } else {
-        await driver.actions().sendKeys("Y").perform()
+        await session.press("Y")
     }
-    await driver.sleep(120)
+    await session.waitForMode("input")
 }
 
-async function openRich(driver: Driver, paragraph: number, offset: number) {
-    await driver.findElement(By.id("rich")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
-    await driver.executeScript(`
+async function openRich(paragraph: number, offset: number) {
+    await session.focus("rich")
+    await session.execute(`
         const text = document.querySelectorAll("#rich p")[${paragraph}].firstChild
         document.getSelection().setBaseAndExtent(text, ${offset}, text, ${offset})
         return true
     `)
 }
 
-const richLines = (driver: Driver) => driver.executeScript<string[]>(
-    'return [...document.querySelectorAll("#rich > p")].map(p => p.textContent)')
+const richLines = () => session.texts("rich", ":scope > p")
+
+const waitForRichLines = async (expected: string[]) => {
+    await session.waitFor(`rich lines ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await richLines()) === JSON.stringify(expected))
+    expect(await richLines()).toEqual(expected)
+}
+
+const startVisual = async (linewise = false) => {
+    await session.press(linewise ? "V" : "v")
+    await session.waitForMode(linewise ? "editorvisualline" : "editorvisual")
+}
 
 test("a charwise register replaces the selected characters", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, false)
-    await openRich(driver, 0, 0)
-    await driver.actions().sendKeys("v").perform()
-    await driver.actions().sendKeys("l", "l", "l").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(300)
-    expect(await richLines(driver)).toEqual(["NEWha beta", "gamma delta", "epsilon"])
-    expect(await driver.executeScript<boolean>('return document.execCommand("undo")')).toBe(true)
-    expect(await richLines(driver)).toEqual(["alpha beta", "gamma delta", "epsilon"])
+    await openEditor()
+    await primeRegister(false)
+    await openRich(0, 0)
+    await startVisual()
+    await session.press("l", "l", "l")
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["NEWha beta", "gamma delta", "epsilon"])
+    expect(await session.execute<boolean>('return document.execCommand("undo")')).toBe(true)
+    expect(await richLines()).toEqual(["alpha beta", "gamma delta", "epsilon"])
 })
 
 test("a linewise register replaces the line a charwise selection touches", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, true)
-    await openRich(driver, 1, 2)
-    await driver.actions().sendKeys("v").perform()
-    await driver.actions().sendKeys("l", "l").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(400)
-    expect(await richLines(driver)).toEqual(["alpha beta", "NEW", "epsilon"])
+    await openEditor()
+    await primeRegister(true)
+    await openRich(1, 2)
+    await startVisual()
+    await session.press("l", "l")
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["alpha beta", "NEW", "epsilon"])
 })
 
 test("a linewise register replaces the selected whole lines", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, true)
-    await openRich(driver, 1, 2)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(400)
-    expect(await richLines(driver)).toEqual(["alpha beta", "NEW", "epsilon"])
+    await openEditor()
+    await primeRegister(true)
+    await openRich(1, 2)
+    await startVisual(true)
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["alpha beta", "NEW", "epsilon"])
 })
 
 test("a linewise register replaces several selected lines with its lines", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, true)
-    await openRich(driver, 1, 2)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("j").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(400)
-    expect(await richLines(driver)).toEqual(["alpha beta", "NEW"])
+    await openEditor()
+    await primeRegister(true)
+    await openRich(1, 2)
+    await startVisual(true)
+    await session.press("j")
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["alpha beta", "NEW"])
 })
 
 test("a charwise register over selected lines makes the first their text", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, false)
-    await openRich(driver, 1, 2)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(400)
-    expect(await richLines(driver)).toEqual(["alpha beta", "NEW", "epsilon"])
+    await openEditor()
+    await primeRegister(false)
+    await openRich(1, 2)
+    await startVisual(true)
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["alpha beta", "NEW", "epsilon"])
 })
 
 test("a charwise register over several selected lines removes the rest", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, false)
-    await openRich(driver, 1, 2)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("j").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(400)
-    expect(await richLines(driver)).toEqual(["alpha beta", "NEW"])
+    await openEditor()
+    await primeRegister(false)
+    await openRich(1, 2)
+    await startVisual(true)
+    await session.press("j")
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["alpha beta", "NEW"])
 })
 
 test("a linewise register replaces the only line instead of dropping it", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "/only")
-    await primeRegister(driver, true)
-    await openRich(driver, 0, 2)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(400)
-    expect(await richLines(driver)).toEqual(["NEW"])
+    await openEditor("/only")
+    await primeRegister(true)
+    await openRich(0, 2)
+    await startVisual(true)
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["NEW"])
 })
 
 test("a linewise register replaces every selected line, first to last", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, true)
-    await openRich(driver, 0, 2)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("j").perform()
-    await driver.actions().sendKeys("j").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(400)
-    expect(await richLines(driver)).toEqual(["NEW"])
+    await openEditor()
+    await primeRegister(true)
+    await openRich(0, 2)
+    await startVisual(true)
+    await session.press("j", "j")
+    await session.press("p")
+    await session.waitForMode("input")
+    await waitForRichLines(["NEW"])
 })
 
 test("a linewise register replaces selected textarea lines", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await primeRegister(driver, true)
-    await driver.findElement(By.id("plain")).click()
-    await driver.actions().sendKeys(Key.F8).perform()
-    await driver.executeScript(`
+    await openEditor()
+    await primeRegister(true)
+    await session.focus("plain")
+    await session.execute(`
         const plain = document.getElementById("plain")
         plain.value = "one\\ntwo\\nthree"
         plain.setSelectionRange(5, 5)
         return true
     `)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(200)
-    expect(await driver.findElement(By.id("plain")).getAttribute("value")).toBe("one\nNEW\nthree")
+    await startVisual(true)
+    await session.press("p")
+    await session.waitForMode("input")
+    await session.waitFor("the linewise textarea paste", async () =>
+        (await session.text("plain")) === "one\nNEW\nthree")
+    expect(await session.text("plain")).toBe("one\nNEW\nthree")
 })
 
 test("an empty register declines and keeps the text", async () => {
-    const driver = await getDriver()
-    await openEditor(driver)
-    await openRich(driver, 0, 0)
-    const before = await driver.executeScript<string>('return document.getElementById("rich").innerHTML')
-    await driver.actions().sendKeys("v").perform()
-    await driver.actions().sendKeys("l", "l").perform()
-    await driver.actions().sendKeys("p").perform()
-    await driver.sleep(200)
-    expect(await driver.executeScript<string>('return document.getElementById("rich").innerHTML')).toBe(before)
-    expect(await richLines(driver)).toEqual(["alpha beta", "gamma delta", "epsilon"])
+    await openEditor()
+    await openRich(0, 0)
+    const before = await session.html("rich")
+    await startVisual()
+    await session.press("l", "l")
+    await session.press("p")
+    await session.waitForMode("input")
+    expect(await session.html("rich")).toBe(before)
+    expect(await richLines()).toEqual(["alpha beta", "gamma delta", "epsilon"])
 })

@@ -1,31 +1,35 @@
 import { promises as fs } from "fs"
 import * as path from "path"
-import * as os from "os"
 import * as process from "process"
 import { Browser, Builder, By, Key, WebDriver } from "selenium-webdriver"
 import { Driver, Options, ServiceBuilder } from "selenium-webdriver/firefox"
 import * as Until from "selenium-webdriver/lib/until"
 const env = process.env
 const drivers = new Set<Driver>()
+let sessionDriver: Driver | undefined
+let sessionExtensionUrl: string | undefined
+let sessionHandle: string | undefined
 
-/** Returns the path of the newest file in directory */
+/** Returns the path of the newest extension artifact in directory. */
 export async function getNewestFileIn(directory: string): Promise<string> {
     try {
-        // Get list of files
+        // Get list of files and their stat structs. Directories are ignored:
+        // web-ext-artifacts only contains installable zips and xpis.
         const names = await fs.readdir(directory)
-
-        // Get their stat structs
         const stats = await Promise.all(
             names.map(async name => {
                 const filePath = path.join(directory, name)
                 const stat = await fs.stat(filePath)
+                if (!stat.isFile() || !/\.(zip|xpi)$/i.test(filePath))
+                    return null
                 return { path: filePath, mtime: stat.mtime }
             }),
         )
 
         // Sort by most recent and return the path of the newest file
-        return stats.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0]
-            ?.path
+        return stats
+            .filter((entry): entry is { path: string; mtime: Date } => !!entry)
+            .sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0]?.path
     } catch (error) {
         console.error(`Error reading directory ${directory}:`, error)
         throw new Error("Couldn't find extension path")
@@ -36,7 +40,57 @@ export async function iframeLoaded(driver: Driver) {
     return driver.wait(Until.elementLocated(By.id("cmdline_iframe")))
 }
 
+/** Put a reused browser back on the extension page with default config.
+ * Tests call getDriver() at the start of each test, so resetting here gives
+ * every test an isolated starting point without paying for a new Firefox. */
+async function resetDriverSession(driver: Driver): Promise<void> {
+    const extensionUrl = sessionExtensionUrl
+    if (!extensionUrl) throw new Error("Session has no extension URL")
+
+    // A failed test may have left us inside the command-line iframe.
+    try {
+        await driver.switchTo().defaultContent()
+    } catch (_) {
+        // No frame context to leave.
+    }
+
+    // Tests that open tabs must not leak them into the next test.
+    const handles = await driver.getAllWindowHandles()
+    for (const handle of handles) {
+        if (handle === sessionHandle) continue
+        try {
+            await driver.switchTo().window(handle)
+            await driver.close()
+        } catch (_) {
+            // The tab disappeared between listing and closing it.
+        }
+    }
+    try {
+        await driver.switchTo().window(sessionHandle)
+    } catch (_) {
+        // A test closed the session tab; open a replacement.
+        await driver.switchTo().newWindow("tab")
+        sessionHandle = await driver.getWindowHandle()
+    }
+
+    await driver.get(extensionUrl)
+    // The content script re-runs after navigation; wait for its API.
+    await driver.wait(
+        () => driver.executeScript<boolean>("return Boolean(window.tri)"),
+        10000,
+        "Timed out waiting for window.tri on the extension page",
+    )
+    // clear("config") resets user bindings and leaves defaults in place;
+    // clear("local") would also remove extension state we still need.
+    await driver.executeScript('return tri.config.clear("config")')
+}
+
 export async function getDriver() {
+    if (sessionDriver) {
+        await resetDriverSession(sessionDriver)
+        return sessionDriver
+    }
+
     const extensionPath = await getNewestFileIn(
         path.resolve("web-ext-artifacts"),
     )
@@ -56,62 +110,98 @@ export async function getDriver() {
     // This will be the default tab.
     await driver.installAddon(extensionPath, true)
     // Wait for multiple window handles to be available (extension may open in new tab)
+    let handles: string[] = []
     await driver.wait(async () => {
-        const handles = await driver.getAllWindowHandles()
+        handles = await driver.getAllWindowHandles()
         return handles.length >= 2
     }, 10000, "Timed out waiting for two tabs after extension installation")
-    // Give the extension a bit more time to initialize
-    await driver.sleep(500)
-    let handles = await driver.getAllWindowHandles()
-    // Handle edge case where extension loads in same tab (some headless configurations)
-    if (handles.length === 1) {
-        await driver.wait(async () => {
-            const newHandles = await driver.getAllWindowHandles()
-            return newHandles.length >= 2
-        }, 10000, "Timed out waiting for two tabs after initialization")
-        handles = await driver.getAllWindowHandles()
+
+    // The extension opens its own tab, but handle order is not guaranteed.
+    // Prefer the moz-extension tab over "the last one".
+    let extensionHandle: string = handles[handles.length - 1]
+    for (const handle of handles) {
+        await driver.switchTo().window(handle)
+        try {
+            const url = await driver.getCurrentUrl()
+            if (url.startsWith("moz-extension://")) {
+                extensionHandle = handle
+                break
+            }
+        } catch (_) {
+            // A tab can disappear while we inspect it; try the next one.
+        }
     }
-    // Kill the original tab.
-    await driver.switchTo().window(handles[0])
-    await driver.close()
-    // Switch to the new tab (extension opens in new tab)
-    await driver.switchTo().window(handles[1])
+    // Kill every other tab, including the original one.
+    for (const handle of handles) {
+        if (handle === extensionHandle) continue
+        await driver.switchTo().window(handle)
+        await driver.close()
+    }
+    await driver.switchTo().window(extensionHandle)
     await driver.wait(
         () => driver.executeScript<boolean>("return Boolean(window.tri)"),
         60000,
-        "Timed out waiting for window.tri in the selected tab",
+        "Timed out waiting for window.tri in the extension tab",
     )
+    // Keep this browser for the rest of the test file. getDriver() resets it
+    // between tests; the suite-wide afterAll quits it.
+    sessionDriver = driver
+    sessionExtensionUrl = await driver.getCurrentUrl()
+    sessionHandle = await driver.getWindowHandle()
     // Now return the window that we want to use.
     return driver
 }
 
-export async function getDriverAndProfileDirs() {
-    const rootDir = os.tmpdir()
-    // First, find out what profile the driver is using
-    const profiles = (await fs.readdir(rootDir)).map(p => path.join(rootDir, p))
-    const driver = await getDriver()
-    const newProfiles = (await fs.readdir(rootDir))
-        .map(p => path.join(rootDir, p))
-        .filter(p => p.match("moz") && !profiles.includes(p))
-
-    // Tridactyl's tmp profile detection is broken on windows and OSX
-    if (["win32", "darwin"].includes(os.platform())) {
-        await sendKeys(driver, `:set profiledir ${newProfiles[0]}<CR>`)
-        await driver.sleep(1000)
-    }
-
-    return { driver, newProfiles }
+/**
+ * The Firefox profile directory used by a driver.
+ *
+ * Read it from the session capabilities rather than an object-keyed map:
+ * WebDriver objects are thenable, so `await getDriver()` may hand callers a
+ * different wrapper than the object an async function returned.
+ */
+export async function getProfileDir(driver: Driver): Promise<string> {
+    const profileDir = (await driver.getCapabilities()).get("moz:profile")
+    if (typeof profileDir !== "string")
+        throw new Error("Could not determine the Firefox profile directory")
+    return profileDir
 }
 
+export async function getDriverAndProfileDirs() {
+    const driver = await getDriver()
+    const profileDir = await getProfileDir(driver)
+
+    // Tridactyl's automatic profile detection is unreliable under WebDriver
+    // sessions, especially on Windows and macOS. Point it at the real profile
+    // instead of letting guiset/setpref guess.
+    await driver.executeScript(
+        `return tri.config.set("profiledir", ${JSON.stringify(profileDir)})`,
+    )
+
+    return { driver, newProfiles: [profileDir] }
+}
+
+/** Kept for existing suites. The browser is now shared across the tests in
+ * a file, so per-test cleanup would defeat the purpose; the suite-wide
+ * afterAll calls quitAllDrivers instead. */
 export async function quitDrivers() {
+    // Intentionally empty.
+}
+
+/** Quit every browser started in this test file. Best effort: a failed quit
+ * must not turn a passing suite into a failure, but it is logged. */
+export async function quitAllDrivers() {
+    const current = [...drivers]
+    sessionDriver = undefined
+    sessionExtensionUrl = undefined
+    sessionHandle = undefined
     const results = await Promise.allSettled(
-        [...drivers].map(driver =>
+        current.map(driver =>
             driver.quit().finally(() => drivers.delete(driver)),
         ),
     )
-    const failure = results.find(result => result.status === "rejected")
-    if (failure?.status === "rejected") {
-        throw failure.reason
+    for (const result of results) {
+        if (result.status === "rejected")
+            console.warn("Failed to quit a test browser:", result.reason)
     }
 }
 
