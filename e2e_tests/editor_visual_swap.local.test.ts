@@ -1,109 +1,137 @@
-import { createServer } from "http"
-import { AddressInfo } from "net"
-import { By, Key } from "selenium-webdriver"
-import { Driver } from "selenium-webdriver/firefox"
-import { getDriver, quitDrivers } from "./utils"
+import { EditorSession } from "./editor_session"
+import { EditorPages } from "./editor_fixture"
 
 jest.setTimeout(35000)
 
-const server = createServer((_request, response) => {
-    response.setHeader("Content-Type", "text/html")
-    response.end('<!doctype html><div contenteditable="true" id="rich"><h2>One</h2><p><strong>Two</strong></p><p>Three</p></div><textarea id="plain"></textarea>')
+const pages = new EditorPages({
+    "/": '<!doctype html><div contenteditable="true" id="rich"><h2>One</h2><p><strong>Two</strong></p><p>Three</p></div><textarea id="plain"></textarea>',
 })
+
+let session: EditorSession
+
 beforeAll(async () => {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    await pages.listen()
+    session = await EditorSession.start()
 })
 afterAll(async () => {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    await session.stop()
+    await pages.close()
 })
-afterEach(quitDrivers)
+afterEach(() => session.reset())
 
-async function openEditor(driver: Driver, id: string) {
-    await driver.executeScript(`
-        return (async () => {
-            await tri.config.set("imaps", "<F8>", "mode input")
-            await tri.config.set("inputmaps", "v", "mode editorvisual")
-            await tri.config.set("inputmaps", "V", "composite vim.visual_line_start ; mode editorvisualline")
-        })()
-    `)
-    await driver.get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
-    await driver.findElement(By.id(id)).click()
-    await driver.actions().sendKeys(Key.F8).perform()
+async function openEditor(id: string) {
+    await session.config({
+        v: "mode editorvisual",
+        V: "composite vim.visual_line_start ; mode editorvisualline",
+    })
+    await session.open(pages.url("/"), id)
+}
+
+const selected = () => session.execute<string>(
+    'return document.getSelection().toString()')
+
+const waitForSelected = async (expected: string) => {
+    await session.waitFor(`selection ${JSON.stringify(expected)}`, async () =>
+        (await selected()) === expected)
+    expect(await selected()).toBe(expected)
+}
+
+const ranges = () => session.execute<[number, number, string]>(`
+    const editor = document.getElementById("plain")
+    return [editor.selectionStart, editor.selectionEnd, editor.selectionDirection]
+`)
+
+const waitForRanges = async (expected: [number, number, string]) => {
+    await session.waitFor(`textarea selection ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await ranges()) === JSON.stringify(expected))
+    expect(await ranges()).toEqual(expected)
+}
+
+const bounds = () => session.execute<[number, number, number, number]>(`
+    const selection = document.getSelection(), range = selection.getRangeAt(0)
+    return [range.startOffset, range.endOffset, selection.anchorOffset, selection.focusOffset]
+`)
+
+const waitForBounds = async (expected: [number, number, number, number]) => {
+    await session.waitFor(`DOM bounds ${JSON.stringify(expected)}`, async () =>
+        JSON.stringify(await bounds()) === JSON.stringify(expected))
+    expect(await bounds()).toEqual(expected)
+}
+
+const startVisual = async () => {
+    await session.press("v")
+    await session.waitForMode("editorvisual")
+}
+
+const startVisualLine = async () => {
+    await session.press("V")
+    await session.waitForMode("editorvisualline")
 }
 
 test("o swaps rich-text visual ends without changing selected text", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.querySelector("#rich strong").firstChild
         document.getSelection().setBaseAndExtent(text, 0, text, 0)
     `)
-    await driver.actions().sendKeys("v", "l", "l").perform()
-    expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("Tw")
-    await driver.actions().sendKeys("o").perform()
-    expect(await driver.executeScript<[number, number, string]>(`
-        const s = document.getSelection()
-        return [s.anchorOffset, s.focusOffset, s.toString()]
-    `)).toEqual([2, 0, "Tw"])
-    await driver.actions().sendKeys("l").perform()
-    expect(await driver.executeScript<string>('return document.getSelection().toString()')).toBe("w")
+    await startVisual()
+    await session.press("l", "l")
+    await waitForSelected("Tw")
+    await session.press("o")
+    await session.waitFor("the swapped rich-text anchor", async () => {
+        const [anchorOffset, focusOffset, text] =
+            await session.execute<[number, number, string]>(`
+                const selection = document.getSelection()
+                return [selection.anchorOffset, selection.focusOffset, selection.toString()]
+            `)
+        return anchorOffset === 2 && focusOffset === 0 && text === "Tw"
+    })
+    await session.press("l")
+    await waitForSelected("w")
 })
 
 test("o reverses textarea visual direction and the next h extends it", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const editor = document.getElementById("plain")
         editor.value = "abcdef"
         editor.setSelectionRange(2, 2)
     `)
-    const selection = () => driver.executeScript<[number, number, string]>(`
-        const editor = document.getElementById("plain")
-        return [editor.selectionStart, editor.selectionEnd, editor.selectionDirection]
-    `)
-    await driver.actions().sendKeys("v", "l", "l", "o").perform()
-    expect(await selection()).toEqual([2, 4, "backward"])
-    await driver.actions().sendKeys("h").perform()
-    expect(await selection()).toEqual([1, 4, "backward"])
+    await startVisual()
+    await session.press("l", "l")
+    await session.press("o")
+    await waitForRanges([2, 4, "backward"])
+    await session.press("h")
+    await waitForRanges([1, 4, "backward"])
 })
 
 test("o reverses linewise anchor in a textarea and j/k continue from the other end", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "plain")
-    await driver.executeScript(`
+    await openEditor("plain")
+    await session.execute(`
         const editor = document.getElementById("plain")
         editor.value = "one\\ntwo\\nthree"
         editor.setSelectionRange(5, 5)
     `)
-    const selection = () => driver.executeScript<[number, number, string]>(`
-        const editor = document.getElementById("plain")
-        return [editor.selectionStart, editor.selectionEnd, editor.selectionDirection]
-    `)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("j").perform()
-    expect(await selection()).toEqual([4, 13, "forward"])
-    await driver.actions().sendKeys("o").perform()
-    expect(await selection()).toEqual([4, 13, "backward"])
-    await driver.actions().sendKeys("k").perform()
-    expect(await selection()).toEqual([0, 13, "backward"])
+    await startVisualLine()
+    await session.press("j")
+    await waitForRanges([4, 13, "forward"])
+    await session.press("o")
+    await waitForRanges([4, 13, "backward"])
+    await session.press("k")
+    await waitForRanges([0, 13, "backward"])
 })
 
 test("o swaps linewise DOM anchor/focus while preserving the selected blocks", async () => {
-    const driver = await getDriver()
-    await openEditor(driver, "rich")
-    await driver.executeScript(`
+    await openEditor("rich")
+    await session.execute(`
         const text = document.querySelector("#rich strong").firstChild
         document.getSelection().setBaseAndExtent(text, 1, text, 1)
     `)
-    await driver.actions().sendKeys("V").perform()
-    await driver.actions().sendKeys("j").perform()
-    const bounds = () => driver.executeScript<[number, number, number, number]>(`
-        const s = document.getSelection(), r = s.getRangeAt(0)
-        return [r.startOffset, r.endOffset, s.anchorOffset, s.focusOffset]
-    `)
-    expect(await bounds()).toEqual([1, 3, 1, 3])
-    await driver.actions().sendKeys("o").perform()
-    expect(await bounds()).toEqual([1, 3, 3, 1])
-    await driver.actions().sendKeys("k").perform()
-    expect(await bounds()).toEqual([0, 3, 3, 0])
+    await startVisualLine()
+    await session.press("j")
+    await waitForBounds([1, 3, 1, 3])
+    await session.press("o")
+    await waitForBounds([1, 3, 3, 1])
+    await session.press("k")
+    await waitForBounds([0, 3, 3, 0])
 })
