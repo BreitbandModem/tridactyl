@@ -13,20 +13,12 @@ import {
     firstNonBlank,
     firstWordStart,
     lineBounds,
+    textLineSpans,
     vimWordTarget,
     wordEndTarget,
 } from "@src/lib/vim/text"
-import { isHTMLElement } from "@src/lib/editor_utils"
 
 export const blockSelector = "p,h1,h2,h3,h4,h5,h6,div,li,pre,blockquote"
-
-export function topLevelBlocks(e: HTMLElement): HTMLElement[] {
-    const blocks = Array.from(e.children).filter(
-        (child): child is HTMLElement =>
-            isHTMLElement(child) && child.matches(blockSelector),
-    )
-    return blocks.length ? blocks : [e]
-}
 
 export function editorBlocks(e: HTMLElement): HTMLElement[] {
     const blocks = Array.from(e.querySelectorAll<HTMLElement>(blockSelector))
@@ -37,6 +29,163 @@ export function editorBlocks(e: HTMLElement): HTMLElement[] {
 export function lineUnit(block: HTMLElement): HTMLElement {
     const item = block.closest("li")
     return item && item !== block ? item : block
+}
+
+/** A structural unit (list item) only when the whole unit is this one
+ * block. A list item with several paragraphs has several Vim lines; dd on
+ * one of them must not remove its siblings. */
+export function lineUnitFor(block: HTMLElement): HTMLElement {
+    const unit = lineUnit(block)
+    if (unit === block) return block
+    const blocks = editorBlocks(unit)
+    return blocks.length === 1 && blocks[0] === block ? unit : block
+}
+
+/** A Vim logical line: a run of raw block text between hard breaks, plus
+ * every block boundary. Soft wrapping never creates a line. */
+export interface EditorLine {
+    block: HTMLElement
+    /** Offsets in the block's raw text, as built by buildBlockText. */
+    start: number
+    end: number
+    text: string
+    blank: boolean
+    indexInBlock: number
+    linesInBlock: number
+    wholeBlock: boolean
+    firstInBlock: boolean
+    lastInBlock: boolean
+}
+
+/** Split one block's raw text into logical lines. A trailing <br> is
+ * already invisible in buildBlockText, so this matches what is rendered. */
+export function blockLines(block: HTMLElement): EditorLine[] {
+    const { text } = buildBlockText(block)
+    const spans = textLineSpans(text)
+    return spans.map(([start, end], index) => ({
+        block,
+        start,
+        end,
+        text: text.slice(start, end),
+        blank: !text.slice(start, end).trim(),
+        indexInBlock: index,
+        linesInBlock: spans.length,
+        wholeBlock: spans.length === 1,
+        firstInBlock: index === 0,
+        lastInBlock: index === spans.length - 1,
+    }))
+}
+
+/** All logical lines in the editor, in document order. */
+export function editorLines(e: HTMLElement): EditorLine[] {
+    const lines: EditorLine[] = []
+    for (const block of editorBlocks(e)) lines.push(...blockLines(block))
+    return lines
+}
+
+/** The index in `lines` of a point in a block's raw text. At a hard break
+ * the offset belongs to the line that ends there, as lineBounds says. */
+export function lineIndexAt(
+    lines: EditorLine[],
+    block: HTMLElement,
+    offset: number,
+): number {
+    return lines.findIndex(line =>
+        line.block === block && offset >= line.start && offset <= line.end)
+}
+
+/** The logical line containing the caret, or null outside an editor. */
+export function caretLine(e: HTMLElement): EditorLine | null {
+    const model = blockCaret(e)
+    if (!model) return null
+    const lines = editorLines(e)
+    const index = lineIndexAt(lines, model.block, model.textOffset)
+    return index < 0 ? null : lines[index]
+}
+
+/** The DOM point immediately after the hard break at `offset` in a block's
+ * raw text. blockPointToDom maps a break offset to the point before it;
+ * line starts and the end of a linewise span need the point after it. */
+function pointAfterBreak(block: HTMLElement, offset: number): [Node, number] {
+    const { segments } = buildBlockText(block)
+    const segment = segments.find(s =>
+        offset >= s.start && offset < s.start + s.length)
+    if (!segment) return blockBoundary(block, true)
+    if (segment.isBr) {
+        const parent = segment.node.parentNode
+        if (!parent) return blockBoundary(block, true)
+        const index = Array.prototype.indexOf.call(parent.childNodes, segment.node)
+        return index < 0 ? blockBoundary(block, true) : [parent, index + 1]
+    }
+    return [segment.node, offset - segment.start + 1]
+}
+
+/** The DOM point at the start of a line's visible content. A line that
+ * starts after a break begins just after that break, including an empty
+ * line before an editor's trailing <br> and placeholder. */
+export function lineContentStart(line: EditorLine): [Node, number] {
+    return line.start === 0
+        ? blockPointToDom(line.block, 0)
+        : pointAfterBreak(line.block, line.start - 1)
+}
+
+/** The DOM point at the end of a line's visible content, before any break. */
+export function lineContentEnd(line: EditorLine): [Node, number] {
+    return line.start === line.end
+        ? lineContentStart(line)
+        : blockPointToDom(line.block, line.end)
+}
+
+/** Start of a line for linewise selection/deletion: a last line includes
+ * the break before it, as Vim includes the line ending. */
+export function lineWiseStart(line: EditorLine): [Node, number] {
+    if (line.lastInBlock && !line.firstInBlock)
+        return blockPointToDom(line.block, line.start - 1)
+    return lineContentStart(line)
+}
+
+/** End of a line for linewise selection/deletion: a non-last line includes
+ * the break after it; a last line stops at its content end. */
+export function lineWiseEnd(line: EditorLine): [Node, number] {
+    return line.lastInBlock
+        ? lineContentEnd(line)
+        : pointAfterBreak(line.block, line.end)
+}
+
+/** A Vim paragraph in a rich editor: a run of non-blank lines within one
+ * block, or a run of blank lines across empty blocks. Block boundaries
+ * delimit paragraphs exactly like a blank line does in a textarea. */
+export interface EditorParagraph {
+    first: number
+    last: number
+    blank: boolean
+}
+
+export function editorParagraphs(lines: EditorLine[]): EditorParagraph[] {
+    const paragraphs: EditorParagraph[] = []
+    let previous: EditorLine | null = null
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        const starts =
+            !previous ||
+            line.blank !== previous.blank ||
+            (!line.blank && line.block !== previous.block)
+        if (starts)
+            paragraphs.push({ first: i, last: i, blank: line.blank })
+        else
+            paragraphs[paragraphs.length - 1].last = i
+        previous = line
+    }
+    return paragraphs
+}
+
+/** The paragraph containing a line index, or null. */
+export function paragraphAt(
+    paragraphs: EditorParagraph[],
+    index: number,
+): EditorParagraph | null {
+    return paragraphs.find(paragraph =>
+        index >= paragraph.first && index <= paragraph.last) || null
 }
 
 export function blockBoundary(block: HTMLElement, after: boolean): [Node, number] {
@@ -443,39 +592,47 @@ export function blockWordStartTarget(
     return { block: last, offset: buildBlockText(last).text.length }
 }
 
-/** Vim { and }: start of this or the neighbouring top-level block. */
+/** Vim { and }: start of this or the neighbouring paragraph. Paragraphs
+ * are delimited by blank lines or by a block boundary in rich editors. */
 export function blockParagraphTarget(
     e: HTMLElement,
     model: BlockCaretModel,
     direction: "forward" | "backward",
 ): BlockPoint | null {
-    const blocks = topLevelBlocks(e)
-    const index = blocks.findIndex(block =>
-        block === model.block || block.contains(model.block))
+    const lines = editorLines(e)
+    const paragraphs = editorParagraphs(lines)
+    const index = lineIndexAt(lines, model.block, model.textOffset)
     if (index < 0) return null
-    if (direction === "forward") {
-        const next = blocks[index + 1]
-        if (next) return { block: next, offset: 0 }
-        const last = blocks[blocks.length - 1]
-        return { block: last, offset: buildBlockText(last).text.length }
-    }
-    // Already at the start of this block: the previous block's start instead.
-    const current = buildBlockText(blocks[index], {
-        node: model.focusNode,
-        offset: model.focusOffset,
+    const current = paragraphAt(paragraphs, index)
+    if (!current) return null
+    const firstPoint = (paragraph: EditorParagraph): BlockPoint => ({
+        block: lines[paragraph.first].block,
+        offset: lines[paragraph.first].start,
     })
-    if (current.caretTextOffset > 0) return { block: blocks[index], offset: 0 }
-    const previous = blocks[index - 1]
-    return previous ? { block: previous, offset: 0 } : { block: blocks[0], offset: 0 }
+    if (direction === "forward") {
+        const next = paragraphs[paragraphs.indexOf(current) + 1]
+        if (next) return firstPoint(next)
+        const last = lines[lines.length - 1]
+        return { block: last.block, offset: last.end }
+    }
+    // Already at the start of this paragraph: the previous paragraph's
+    // start instead.
+    const line = lines[index]
+    if (index > current.first || model.textOffset > line.start)
+        return firstPoint(current)
+    const previous = paragraphs[paragraphs.indexOf(current) - 1]
+    return previous
+        ? firstPoint(previous)
+        : firstPoint(paragraphs[0])
 }
 
-/** Vim C-u and C-d: ten top-level blocks up or down. */
+/** Vim C-u and C-d: ten leaf blocks up or down. */
 export function blockHalfPagePoint(
     e: HTMLElement,
     model: BlockCaretModel,
     delta: number,
 ): BlockPoint | null {
-    const blocks = topLevelBlocks(e)
+    const blocks = editorBlocks(e)
     const index = blocks.findIndex(block =>
         block === model.block || block.contains(model.block))
     if (index < 0) return null

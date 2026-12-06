@@ -3,20 +3,13 @@
 
 import { applyToElem, isTextInput } from "@src/lib/editor_utils"
 import { lineBounds } from "@src/lib/vim/text"
-import { blockCaret, caretBlock } from "@src/lib/vim/dom"
+import { blockCaret, caretLine } from "@src/lib/vim/dom"
 
 /** Copy the logical line containing the caret, including its newline. */
 export function yankWholeLine(e: HTMLElement): string | null {
     if (e.isContentEditable) {
-        const selection = e.ownerDocument.getSelection()
-        if (!selection?.focusNode || !e.contains(selection.focusNode)) return null
-        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
-        const block = caretBlock(e)
-        if (!block) return null
-        selection.selectAllChildren(block)
-        const text = selection.toString().replace(/\n$/, "") + "\n"
-        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-        return text
+        const line = caretLine(e)
+        return line ? line.text + "\n" : null
     }
     return applyToElem(e, input => {
         if (!isTextInput(input)) return null

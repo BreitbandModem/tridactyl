@@ -404,4 +404,68 @@ describe("rich editors", () => {
         expect(document.getSelection().focusNode).toBe(blocks[1].firstChild)
         expect(document.getSelection().focusOffset).toBe(0)
     })
+
+    test("line mode splits hard breaks and block boundaries", () => {
+        const editor = paragraphEditor(
+            "<p><strong>8. Testing Notes</strong><br>Create, edit and delete rows.</p>" +
+            "<p>Spike: LH-20359</p>",
+        )
+        const heading = editor.querySelector("strong").firstChild
+        caretAt(heading, 2)
+        expect(visual_line_start(editor)).toBe(true)
+        expect(document.getSelection().toString()).toContain("8. Testing Notes")
+        expect(document.getSelection().toString()).not.toContain("Create")
+
+        expect(visual_line_next(editor)).toBe(true)
+        expect(document.getSelection().toString()).toContain("8. Testing Notes")
+        expect(document.getSelection().toString()).toContain("Create, edit and delete rows.")
+
+        expect(visual_line_next(editor)).toBe(true)
+        expect(document.getSelection().toString()).toContain("Spike: LH-20359")
+
+        expect(visual_line_yank(editor))
+            .toBe("8. Testing Notes\nCreate, edit and delete rows.\nSpike: LH-20359\n")
+    })
+
+    test("ip stops at the web paragraph boundary", () => {
+        const editor = paragraphEditor(
+            "<p><strong>8. Testing Notes</strong><br>Create, edit and delete rows.</p>" +
+            "<p>Spike: LH-20359</p>",
+        )
+        caretAt(editor.querySelector("strong").firstChild, 2)
+        expect(visual_inside_paragraph(editor)).toBe(true)
+        const inside = document.getSelection().toString()
+        expect(inside).toContain("8. Testing Notes")
+        expect(inside).toContain("Create, edit and delete rows.")
+        expect(inside).not.toContain("Spike")
+
+        caretAt(editor.querySelectorAll("p")[1].firstChild, 2)
+        expect(visual_inside_paragraph(editor)).toBe(true)
+        expect(document.getSelection().toString()).toBe("Spike: LH-20359")
+    })
+
+    test("ip and ap split one block at blank lines", () => {
+        const editor = paragraphEditor("<p>one<br>two<br><br>three<br>four</p>")
+        caretAt(editor.querySelector("p").childNodes[2] as Text, 1)
+        expect(visual_inside_paragraph(editor)).toBe(true)
+        const inside = document.getSelection().toString()
+        expect(inside).toContain("one")
+        expect(inside).toContain("two")
+        expect(inside).not.toContain("three")
+
+        expect(visual_around_paragraph(editor)).toBe(true)
+        const around = document.getSelection().toString()
+        expect(around).toContain("one")
+        expect(around).toContain("two")
+        expect(around).not.toContain("three")
+    })
+
+    test("line change empties one hard-break line and keeps its break", () => {
+        const editor = paragraphEditor("<p>one<br>two<br>three</p>")
+        const two = editor.querySelector("p").childNodes[2] as Text
+        caretAt(two, 1)
+        expect(visual_line_start(editor)).toBe(true)
+        expect(visual_line_change(editor)).toBe(true)
+        expect(editor.querySelector("p").innerHTML).toBe("one<br><br>three")
+    })
 })
