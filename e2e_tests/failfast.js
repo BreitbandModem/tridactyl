@@ -10,7 +10,7 @@ if (process.argv.includes("--bail")) {
 // quitDrivers() from afterEach/finally, which is now a no-op; this hook
 // performs the real quit once, after every test in the file.
 afterAll(async () => {
-  const testPath = expect.getState().testPath || "";
+  const testPath = (expect.getState().testPath || "").replace(/\\/g, "/");
   if (!testPath.includes("/e2e_tests/")) return;
   const { quitAllDrivers } = require("./utils");
   await quitAllDrivers();
