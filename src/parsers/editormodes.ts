@@ -90,7 +90,12 @@ export function cancelChar() {
 export function onModeExit(mode: string, nextMode: string) {
     if (mode === "editoroperator" && nextMode !== "editorchar")
         cancelOperator()
-    else if (mode === "editorchar") cancelChar()
+    else if (mode === "editorchar") {
+        cancelChar()
+        // A capture entered by dfx belongs to its operator. Leaving the
+        // capture without applying it must not leave that operator pending.
+        cancelOperator()
+    }
 }
 
 /** Capture one character for the armed command. A real key is consumed:

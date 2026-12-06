@@ -2,7 +2,7 @@
  * Re-exported by `editor.ts`, which keeps the `text.*` command surface
  * unchanged. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput } from "@src/lib/editor_utils"
 import { searchWrapIndex, wordTextBounds } from "@src/lib/vim/text"
 import {
     blockCaret,
@@ -49,7 +49,7 @@ function searchEditor(e: HTMLElement, query: string, backward: boolean): boolean
         return true
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const value = input.value
         const collapsed = input.selectionStart === input.selectionEnd
@@ -79,7 +79,7 @@ function wordUnderCaret(e: HTMLElement): string | null {
         return bounds ? model.text.slice(bounds[0], bounds[1]) : null
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (!isTextInput(input)) return null
         if (input.selectionStart === null) return null
         const bounds = wordTextBounds(input.value, input.selectionStart, false)
         return bounds ? input.value.slice(bounds[0], bounds[1]) : null

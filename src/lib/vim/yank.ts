@@ -1,7 +1,7 @@
 /** Yank helpers for the opt-in Vim editor layer. Re-exported by
  * `editor.ts`. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput } from "@src/lib/editor_utils"
 import { lineBounds } from "@src/lib/vim/text"
 import { blockCaret, caretBlock } from "@src/lib/vim/dom"
 
@@ -19,7 +19,7 @@ export function yankWholeLine(e: HTMLElement): string | null {
         return text
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (!isTextInput(input)) return null
         if (input.selectionStart === null) return null
         const start = input.value.lastIndexOf("\n", input.selectionStart - 1) + 1
         const newline = input.value.indexOf("\n", start)
@@ -37,7 +37,7 @@ export function yank_to_line_end(e: HTMLElement): string | null {
         return model.text.slice(model.textOffset, lineEnd) || null
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return null
+        if (!isTextInput(input)) return null
         if (input.selectionStart === null) return null
         const newline = input.value.indexOf("\n", input.selectionStart)
         return input.value.slice(input.selectionStart, newline < 0 ? input.value.length : newline) || null

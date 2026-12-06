@@ -1,7 +1,7 @@
 /** Delete and change commands for the opt-in Vim editor layer.
  * Re-exported by `editor.ts`. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput, isTextArea } from "@src/lib/editor_utils"
 import { inputCaret } from "@src/lib/vim/caret"
 import { lineBounds } from "@src/lib/vim/text"
 import {
@@ -50,7 +50,7 @@ export function delete_under_caret(e: HTMLElement): boolean | Promise<boolean> {
         return deletion
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const caret = inputCaret(input)
         const [, lineEnd] = lineBounds(input.value, caret)
@@ -79,7 +79,7 @@ export function delete_to_line_end(e: HTMLElement): boolean | Promise<boolean> {
         return deletion
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null || input.selectionEnd === null) return false
         const caret = inputCaret(input)
         const [, lineEnd] = lineBounds(input.value, caret)
@@ -143,7 +143,7 @@ export function delete_line(e: HTMLElement): boolean | Promise<boolean> {
         })
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLTextAreaElement) || input.selectionStart === null) return false
+        if (!isTextArea(input) || input.selectionStart === null) return false
         const caret = inputCaret(input)
         let start = input.value.lastIndexOf("\n", caret - 1) + 1
         const newline = input.value.indexOf("\n", caret)
@@ -160,7 +160,7 @@ export function change_line(e: HTMLElement): boolean {
     if (!e) return false
     if (!e.isContentEditable) {
         return applyToElem(e, input => {
-            if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+            if (!isTextInput(input)) return false
             if (input.selectionStart === null) return false
             const caret = inputCaret(input)
             const start = input.value.lastIndexOf("\n", caret - 1) + 1

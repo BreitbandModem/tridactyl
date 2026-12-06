@@ -1,7 +1,7 @@
 /** Vim's one-character motions and replacements: f/t/F/T, ; and ,, r,
  * and the dfx/ctx operator forms via the editorchar capture mode. */
 
-import { applyToElem } from "@src/lib/editor_utils"
+import { applyToElem, isTextInput } from "@src/lib/editor_utils"
 import { inputCaret } from "@src/lib/vim/caret"
 import { vimFindTarget } from "@src/lib/vim/text"
 import {
@@ -29,7 +29,7 @@ function armChar(e: HTMLElement, kind: "f" | "t" | "F" | "T" | "r"): boolean {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
     } else if (!applyToElem(e, input =>
-        input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) {
+        isTextInput(input))) {
         return false
     }
     pendingCharKind = kind
@@ -111,7 +111,7 @@ export function vim_char_apply(
             setBlockCaret(e, { block: model.block, offset: model.textOffset }))
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null) return false
         const caret = inputCaret(input)
         const target = move(input.value, caret, false)
@@ -164,7 +164,7 @@ function findRepeat(e: HTMLElement, reverse: boolean): boolean {
         return setBlockCaret(e, { block: model.block, offset: target })
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null) return false
         const caret = inputCaret(input)
         const target = vimFindTarget(input.value, caret, find.char, kind, true)
@@ -190,7 +190,7 @@ function replaceChar(e: HTMLElement, char: string): boolean {
         return e.ownerDocument.execCommand("insertText", false, char)
     }
     return applyToElem(e, input => {
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return false
+        if (!isTextInput(input)) return false
         if (input.selectionStart === null) return false
         const caret = inputCaret(input)
         if (caret >= input.value.length || input.value[caret] === "\n") return false
