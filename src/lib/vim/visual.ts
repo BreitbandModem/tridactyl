@@ -23,7 +23,6 @@ import {
     blockBoundary,
     blockCaret,
     blockCaretAt,
-    blockIsEmpty,
     blockMotionTarget,
     blockPointToDom,
     blockWordStartTarget,
@@ -31,14 +30,22 @@ import {
     caretBlock,
     deleteRichSelection,
     editorBlocks,
+    editorLines,
+    editorParagraphs,
     editorTextModel,
     globalPointToDom,
     lastEditorBlock,
-    lineUnit,
+    lineContentEnd,
+    lineContentStart,
+    lineIndexAt,
+    lineUnitFor,
+    lineWiseEnd,
+    lineWiseStart,
+    paragraphAt,
     setBlockCaret,
-    topLevelBlocks,
     unitContentEnd,
     BlockPoint,
+    EditorLine,
 } from "@src/lib/vim/dom"
 import {
     putOverUnits,
@@ -336,33 +343,83 @@ export const visual_inside_big_word = (e: HTMLElement) =>
 export const visual_around_big_word = (e: HTMLElement) =>
     visualTextRange(e, (text, caret, selected) => wordTextBounds(text, caret, true, true, selected))
 
-/** The top-level blocks ip/ap select in a rich editor. Each direct block
- * is one Vim line: an empty block is a blank line, so consecutive empty
- * blocks form the blank run around a paragraph. */
-function paragraphBlockSpan(e: HTMLElement, around: boolean): HTMLElement[] | null {
-    const blocks = topLevelBlocks(e)
-    const caret = caretBlock(e)
-    if (!caret) return null
-    const index = blocks.findIndex(block => block === caret || block.contains(caret))
+/** The lines ip/ap select in a rich editor. Block boundaries and blank
+ * lines both delimit paragraphs; a hard break only makes another line. */
+interface ParagraphLineSpan {
+    first: EditorLine
+    last: EditorLine
+    blank: boolean
+    wholeBlocks: boolean
+    blocks: HTMLElement[]
+}
+
+function paragraphLineSpan(e: HTMLElement, around: boolean): ParagraphLineSpan | null {
+    const lines = editorLines(e)
+    const paragraphs = editorParagraphs(lines)
+    const model = blockCaret(e)
+    if (!model) return null
+    const index = lineIndexAt(lines, model.block, model.textOffset)
     if (index < 0) return null
-    const empty = blocks.map(blockIsEmpty)
-    let first = index
-    let last = index
-    while (first > 0 && empty[first - 1] === empty[index]) first--
-    while (last + 1 < blocks.length && empty[last + 1] === empty[index]) last++
+    const current = paragraphAt(paragraphs, index)
+    if (!current) return null
+    const position = paragraphs.indexOf(current)
+    let firstParagraph = position
+    let lastParagraph = position
     if (around) {
-        if (empty[index]) {
+        if (current.blank) {
             // A blank run takes the paragraph after it, or before it at
             // the end of the editor.
-            if (last + 1 < blocks.length) last++
-            else if (first > 0) first--
-        } else if (last + 1 < blocks.length && empty[last + 1]) {
-            while (last + 1 < blocks.length && empty[last + 1]) last++
-        } else if (first > 0 && empty[first - 1]) {
-            while (first > 0 && empty[first - 1]) first--
+            if (position + 1 < paragraphs.length) lastParagraph = position + 1
+            else if (position > 0) firstParagraph = position - 1
+        } else if (position + 1 < paragraphs.length && paragraphs[position + 1].blank) {
+            lastParagraph = position + 1
+        } else if (position > 0 && paragraphs[position - 1].blank) {
+            firstParagraph = position - 1
         }
     }
-    return blocks.slice(first, last + 1)
+    const span = lines.slice(
+        paragraphs[firstParagraph].first,
+        paragraphs[lastParagraph].last + 1,
+    )
+    if (!span.length) return null
+    const blocks: HTMLElement[] = []
+    for (const line of span)
+        if (blocks[blocks.length - 1] !== line.block) blocks.push(line.block)
+    return {
+        first: span[0],
+        last: span[span.length - 1],
+        blank: current.blank,
+        wholeBlocks: span.every(line => line.wholeBlock),
+        blocks,
+    }
+}
+
+function blockAfter(block: HTMLElement): [Node, number] | null {
+    const parent = block.parentNode
+    if (!parent) return null
+    const index = Array.prototype.indexOf.call(parent.childNodes, block)
+    return index < 0 ? null : [parent, index + 1]
+}
+
+function selectParagraphLineSpan(
+    e: HTMLElement,
+    span: ParagraphLineSpan,
+    around: boolean,
+): boolean {
+    if (span.wholeBlocks) {
+        if (around || span.blank) return selectParagraphBlocks(e, span.blocks)
+        return selectParagraphContents(e, span.blocks)
+    }
+    const selection = e.ownerDocument.getSelection()
+    const [startNode, startOffset] = lineContentStart(span.first)
+    const end = around && span.last.wholeBlock
+        ? blockAfter(span.last.block)
+        : around ? lineWiseEnd(span.last) : lineContentEnd(span.last)
+    const [endNode, endOffset] = end || []
+    if (!selection || !startNode || !endNode ||
+        !e.contains(startNode) || !e.contains(endNode)) return false
+    selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+    return true
 }
 
 function selectParagraphContents(e: HTMLElement, blocks: HTMLElement[]): boolean {
@@ -381,7 +438,7 @@ function selectParagraphContents(e: HTMLElement, blocks: HTMLElement[]): boolean
 function selectParagraphBlocks(e: HTMLElement, blocks: HTMLElement[]): boolean {
     const first = blocks[0]
     const last = blocks[blocks.length - 1]
-    // With no block children topLevelBlocks falls back to the editor
+    // With no block children editorBlocks falls back to the editor
     // itself; select inside it rather than deleting the whole editor.
     if (first === e) return selectParagraphContents(e, blocks)
     const selection = e.ownerDocument.getSelection()
@@ -403,11 +460,8 @@ export function visual_inside_paragraph(
 ): boolean {
     if (!e) return false
     if (e.isContentEditable) {
-        const blocks = paragraphBlockSpan(e, false)
-        if (!blocks) return false
-        return blockIsEmpty(blocks[0])
-            ? selectParagraphBlocks(e, blocks)
-            : selectParagraphContents(e, blocks)
+        const span = paragraphLineSpan(e, false)
+        return span ? selectParagraphLineSpan(e, span, false) : false
     }
     return applyToElem(e, input => {
         if (!isTextInput(input)) return false
@@ -428,8 +482,8 @@ export function visual_around_paragraph(
 ): boolean {
     if (!e) return false
     if (e.isContentEditable) {
-        const blocks = paragraphBlockSpan(e, true)
-        return blocks ? selectParagraphBlocks(e, blocks) : false
+        const span = paragraphLineSpan(e, true)
+        return span ? selectParagraphLineSpan(e, span, true) : false
     }
     return applyToElem(e, input => {
         if (!isTextInput(input)) return false
@@ -464,18 +518,26 @@ function renderLineSelection(e: HTMLElement): boolean {
     const backward = state.focus < state.anchor ||
         (state.focus === state.anchor && state.reversed)
     if (e.isContentEditable) {
-        const blocks = editorBlocks(e)
+        const lines = editorLines(e)
         const selection = e.ownerDocument.getSelection()
+        if (!selection || !lines.length) return false
         const boundary = (block: HTMLElement, after: boolean): [Node, number] => {
             const parent = block.parentNode
             const index = Array.prototype.indexOf.call(parent.childNodes, block)
             return [parent, index + (after ? 1 : 0)]
         }
-        const bounds = lineSelectionBounds(state, blocks.length)
-        selection.setBaseAndExtent(
-            ...boundary(blocks[bounds.anchor], backward),
-            ...boundary(blocks[bounds.focus], !backward),
-        )
+        const bounds = lineSelectionBounds(state, lines.length)
+        const first = lines[bounds.first]
+        const last = lines[bounds.last]
+        if (!first || !last) return false
+        const start = first.wholeBlock
+            ? boundary(first.block, false)
+            : lineWiseStart(first)
+        const end = last.wholeBlock
+            ? boundary(last.block, true)
+            : lineWiseEnd(last)
+        if (backward) selection.setBaseAndExtent(...end, ...start)
+        else selection.setBaseAndExtent(...start, ...end)
         return true
     }
     return applyToElem(e, input => {
@@ -496,9 +558,11 @@ export function visual_line_start(e: HTMLElement): boolean {
     if (!e) return false
     let index = 0
     if (e.isContentEditable) {
-        const block = caretBlock(e)
-        if (!block) return false
-        index = editorBlocks(e).indexOf(block)
+        const model = blockCaret(e)
+        if (!model) return false
+        const lines = editorLines(e)
+        index = lineIndexAt(lines, model.block, model.textOffset)
+        if (index < 0) return false
     } else {
         index = applyToElem(e, input => {
             if (!isTextInput(input)) return -1
@@ -514,7 +578,7 @@ export function visual_line_start(e: HTMLElement): boolean {
 function visualLineMove(e: HTMLElement, delta: number): boolean {
     if (!e || !lineSelections.has(e)) return false
     const state = lineSelections.get(e)
-    const count = e.isContentEditable ? editorBlocks(e).length :
+    const count = e.isContentEditable ? editorLines(e).length :
         applyToElem(e, input => lineStarts(input.value).length)
     state.focus = Math.max(0, Math.min(count - 1, state.focus + delta))
     return renderLineSelection(e)
@@ -528,7 +592,7 @@ export const visual_line_previous = (e: HTMLElement) => visualLineMove(e, -1)
 export function visual_line_motion(e: HTMLElement, motion?: string): boolean {
     if (!e || !lineSelections.has(e)) return false
     if (motion !== "document_start" && motion !== "document_end") return false
-    const count = e.isContentEditable ? editorBlocks(e).length :
+    const count = e.isContentEditable ? editorLines(e).length :
         applyToElem(e, input => lineStarts(input.value).length)
     if (!count) return false
     const state = lineSelections.get(e)
@@ -648,10 +712,10 @@ export function visual_line_deselect(e: HTMLElement): boolean {
     const state = lineSelections.get(e)
     if (!state) return visual_deselect(e)
     if (e.isContentEditable) {
-        const blocks = editorBlocks(e)
-        const block = blocks[lineSelectionBounds(state, blocks.length).focus]
-        if (!block) return false
-        const [node, offset] = blockBoundary(block, false)
+        const lines = editorLines(e)
+        const line = lines[lineSelectionBounds(state, lines.length).focus]
+        if (!line) return false
+        const [node, offset] = lineContentStart(line)
         const selection = e.ownerDocument.getSelection()
         if (!selection || !node || !e.contains(node)) return false
         selection.setBaseAndExtent(node, offset, node, offset)
@@ -731,16 +795,25 @@ export function keepChangeCaret(
     else restore()
 }
 
-/** Keep the selected rich-text block in place so replacement text stays in it. */
+/** Keep the selected rich-text line in place so replacement text stays in it. */
 export function visual_line_change(e: HTMLElement): boolean | Promise<boolean> {
     if (!e) return false
     if (!e.isContentEditable) return visual_delete(e)
     const state = lineSelections.get(e)
     if (!state || state.anchor !== state.focus) return false
-    const block = editorBlocks(e)[state.anchor]
+    const lines = editorLines(e)
+    const line = lines[state.anchor]
     const selection = e.ownerDocument.getSelection()
-    if (!block || !selection?.anchorNode || !e.contains(selection.anchorNode)) return false
-    selection.selectAllChildren(block)
+    if (!line || !selection?.anchorNode || !e.contains(selection.anchorNode)) return false
+    if (line.wholeBlock) {
+        selection.selectAllChildren(line.block)
+    } else {
+        const [startNode, startOffset] = lineContentStart(line)
+        const [endNode, endOffset] = lineContentEnd(line)
+        if (!startNode || !endNode ||
+            !e.contains(startNode) || !e.contains(endNode)) return false
+        selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+    }
     return e.ownerDocument.execCommand("insertText", false, "")
 }
 
@@ -753,20 +826,17 @@ export function visual_line_yank(e: HTMLElement): string | null {
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.anchorNode || !selection.focusNode) return null
-        const blocks = editorBlocks(e)
-        const bounds = lineSelectionBounds(state, blocks.length)
-        const lines: string[] = []
-        for (let i = bounds.first; i <= bounds.last; i++) {
-            selection.selectAllChildren(blocks[i])
-            lines.push(selection.toString().replace(/\n$/, "") + "\n")
-        }
-        const first = blocks[bounds.first]
-        if (first) {
-            const [node, offset] = blockBoundary(first, false)
-            if (node && e.contains(node))
-                selection.setBaseAndExtent(node, offset, node, offset)
-        }
-        return lines.join("")
+        const lines = editorLines(e)
+        const bounds = lineSelectionBounds(state, lines.length)
+        const first = lines[bounds.first]
+        if (!first) return null
+        const text = lines.slice(bounds.first, bounds.last + 1)
+            .map(line => line.text + "\n")
+            .join("")
+        const [node, offset] = lineContentStart(first)
+        if (node && e.contains(node))
+            selection.setBaseAndExtent(node, offset, node, offset)
+        return text
     }
     return applyToElem(e, input => {
         if (!isTextInput(input)) return null
@@ -801,8 +871,8 @@ export function visual_put(
         const last = containing(selection.focusNode)
         if (first < 0 || last < 0) return false
         return putOverUnits(e, text,
-            lineUnit(blocks[Math.min(first, last)]),
-            lineUnit(blocks[Math.max(first, last)]))
+            lineUnitFor(blocks[Math.min(first, last)]),
+            lineUnitFor(blocks[Math.max(first, last)]))
     }
     return applyToElem(e, input => {
         if (!isTextInput(input)) return false
@@ -830,11 +900,15 @@ export function visual_line_put(
     const state = lineSelections.get(e)
     if (!state) return false
     if (e.isContentEditable) {
-        const blocks = editorBlocks(e)
-        if (Math.min(state.anchor, state.focus) >= blocks.length) return false
-        const bounds = lineSelectionBounds(state, blocks.length)
-        const firstUnit = lineUnit(blocks[bounds.first])
-        const lastUnit = lineUnit(blocks[bounds.last])
+        const lines = editorLines(e)
+        if (Math.min(state.anchor, state.focus) >= lines.length) return false
+        const bounds = lineSelectionBounds(state, lines.length)
+        const selected = lines.slice(bounds.first, bounds.last + 1)
+        // Linewise put over a partial line still needs a line-level write
+        // channel. The unit path stays exact for complete blocks.
+        if (!selected.length || selected.some(line => !line.wholeBlock)) return false
+        const firstUnit = lineUnitFor(selected[0].block)
+        const lastUnit = lineUnitFor(selected[selected.length - 1].block)
         if (linewise) return putOverUnits(e, text, firstUnit, lastUnit)
         if (firstUnit === lastUnit) {
             selectUnitContent(e, firstUnit)

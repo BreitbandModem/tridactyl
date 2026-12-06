@@ -5,6 +5,8 @@ import {
     blockBoundary,
     dispatchSyntheticKey,
     editorBlocks,
+    editorLines,
+    lineUnitFor,
 } from "@src/lib/vim/dom"
 import {
     lineSelectionBounds,
@@ -48,8 +50,16 @@ function visualSelectionBlocks(e: HTMLElement): HTMLElement[] {
     const blocks = editorBlocks(e)
     const state = lineSelections.get(e)
     if (state) {
-        const { first, last } = lineSelectionBounds(state, blocks.length)
-        return blocks.slice(first, last + 1)
+        const lines = editorLines(e)
+        const { first, last } = lineSelectionBounds(state, lines.length)
+        const targets: HTMLElement[] = []
+        for (let i = first; i <= last; i++) {
+            const line = lines[i]
+            if (!line) continue
+            const unit = lineUnitFor(line.block)
+            if (!targets.includes(unit)) targets.push(unit)
+        }
+        return targets
     }
     const selection = e.ownerDocument.getSelection()
     if (!selection?.anchorNode || !selection.focusNode) return []

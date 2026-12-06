@@ -1,11 +1,16 @@
 import {
     blockCaret,
     blockCaretAt,
+    blockParagraphTarget,
     deleteRichSelection,
     dispatchSyntheticBeforeInput,
     dispatchSyntheticKey,
+    editorLines,
+    editorParagraphs,
     editorText,
     globalOffset,
+    lineIndexAt,
+    lineUnitFor,
 } from "@src/lib/vim/dom"
 
 function editor(markup: string): HTMLElement {
@@ -212,5 +217,88 @@ describe("dispatchSyntheticKey", () => {
         e.addEventListener("keyup", event => types.push(event.type))
         dispatchSyntheticKey(e, { key: "ArrowDown", kind: "keydown" })
         expect(types).toEqual(["keydown"])
+    })
+})
+
+describe("logical lines and paragraphs", () => {
+    test("splits hard breaks and block boundaries into lines", () => {
+        const e = editor(
+            "<p><strong>8. Testing Notes</strong><br>Create, edit and delete rows.</p>" +
+            "<p>Spike: LH-20359</p>",
+        )
+        const lines = editorLines(e)
+        expect(lines.map(line => line.text)).toEqual([
+            "8. Testing Notes",
+            "Create, edit and delete rows.",
+            "Spike: LH-20359",
+        ])
+        expect(lines.map(line => line.indexInBlock)).toEqual([0, 1, 0])
+        expect(lines.map(line => line.wholeBlock)).toEqual([false, false, true])
+
+        const paragraph = editorParagraphs(lines)
+        expect(paragraph).toEqual([
+            { first: 0, last: 1, blank: false },
+            { first: 2, last: 2, blank: false },
+        ])
+    })
+
+    test("blank lines split a paragraph inside one block", () => {
+        const e = editor("<p>one<br>two<br><br>three<br>four</p>")
+        const lines = editorLines(e)
+        expect(lines.map(line => line.text)).toEqual(["one", "two", "", "three", "four"])
+        expect(editorParagraphs(lines)).toEqual([
+            { first: 0, last: 1, blank: false },
+            { first: 2, last: 2, blank: true },
+            { first: 3, last: 4, blank: false },
+        ])
+    })
+
+    test("blank blocks form one blank paragraph", () => {
+        const e = editor("<p>one</p><p><br></p><p><br></p><p>two</p>")
+        const lines = editorLines(e)
+        expect(lines.map(line => line.text)).toEqual(["one", "", "", "two"])
+        expect(editorParagraphs(lines)).toEqual([
+            { first: 0, last: 0, blank: false },
+            { first: 1, last: 2, blank: true },
+            { first: 3, last: 3, blank: false },
+        ])
+    })
+
+    test("finds the caret's line at a hard break boundary", () => {
+        const e = editor("<p>ab<br>cd</p>")
+        const lines = editorLines(e)
+        const block = e.querySelector("p")
+        expect(lineIndexAt(lines, block, 1)).toBe(0)
+        expect(lineIndexAt(lines, block, 2)).toBe(0)
+        expect(lineIndexAt(lines, block, 3)).toBe(1)
+    })
+
+    test("a multi-paragraph list item is not one line unit", () => {
+        const e = editor("<ul><li><p>one</p><p>two</p></li></ul>")
+        const [first, second] = Array.from(e.querySelectorAll("p"))
+        expect(lineUnitFor(first)).toBe(first)
+        expect(lineUnitFor(second)).toBe(second)
+    })
+
+    test("paragraph motions walk lines and stop at block boundaries", () => {
+        const e = editor(
+            "<p><strong>8. Testing Notes</strong><br>Create, edit and delete rows.</p>" +
+            "<p>Spike: LH-20359</p>",
+        )
+        const [first, second] = Array.from(e.querySelectorAll("p"))
+        const heading = first.querySelector("strong").firstChild
+        caretAt(heading, 1)
+        let model = blockCaret(e)
+        expect(blockParagraphTarget(e, model, "forward"))
+            .toEqual({ block: second, offset: 0 })
+        expect(blockParagraphTarget(e, model, "backward"))
+            .toEqual({ block: first, offset: 0 })
+
+        caretAt(first.childNodes[2] as Text, 1)
+        model = blockCaret(e)
+        expect(blockParagraphTarget(e, model, "backward"))
+            .toEqual({ block: first, offset: 0 })
+        expect(blockParagraphTarget(e, model, "forward"))
+            .toEqual({ block: second, offset: 0 })
     })
 })

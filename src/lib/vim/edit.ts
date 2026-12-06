@@ -9,13 +9,17 @@ import {
     blockCaret,
     blockIsEmpty,
     blockPointToDom,
-    caretBlock,
+    caretLine,
     deleteRichSelection,
     editorBlocks,
     firstEditorBlock,
     isPlaceholderText,
     lastEditorBlock,
-    lineUnit,
+    lineContentEnd,
+    lineContentStart,
+    lineUnitFor,
+    lineWiseEnd,
+    lineWiseStart,
     unitContentEnd,
 } from "@src/lib/vim/dom"
 import { siteDeleteLine } from "@src/lib/vim/sites"
@@ -95,13 +99,32 @@ export function delete_line(e: HTMLElement): boolean | Promise<boolean> {
     if (e.isContentEditable) {
         const selection = e.ownerDocument.getSelection()
         if (!selection?.focusNode || !e.contains(selection.focusNode)) return false
+        const line = caretLine(e)
+        if (!line) return false
+        // A line inside a block is deleted on its own, including the hard
+        // break that belongs to it. Only a whole block keeps the page's
+        // block-level delete channel.
+        if (!line.wholeBlock) {
+            const [startNode, startOffset] = lineWiseStart(line)
+            const [endNode, endOffset] = lineWiseEnd(line)
+            if (!startNode || !endNode ||
+                !e.contains(startNode) || !e.contains(endNode)) return false
+            selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+            const point = {
+                block: line.block,
+                offset: line.firstInBlock ? line.start : line.start - 1,
+            }
+            const deletion = deleteRichSelection(e,
+                () => e.ownerDocument.execCommand("delete"))
+            keepChangeCaret(e, point, deletion)
+            return deletion
+        }
         // Block editors delete the whole unit with their own Backspace after
         // it has been cleared; a plain DOM deletion would leave an empty block.
         const siteDeletion = siteDeleteLine(e)
         if (siteDeletion !== null) return siteDeletion
-        const block = caretBlock(e)
-        if (!block) return false
-        const unit = lineUnit(block)
+        const block = line.block
+        const unit = lineUnitFor(block)
         const previous = unit.previousElementSibling as HTMLElement | null
         const next = unit.nextElementSibling as HTMLElement | null
         const range = e.ownerDocument.createRange()
@@ -180,16 +203,26 @@ export function change_line(e: HTMLElement): boolean {
         })
     }
     const selection = e.ownerDocument.getSelection()
-    const block = caretBlock(e)
-    if (!block || !selection?.focusNode || !e.contains(selection.focusNode)) return false
-    if (blockIsEmpty(block)) {
+    const line = caretLine(e)
+    if (!line || !selection?.focusNode || !e.contains(selection.focusNode)) return false
+    if (line.wholeBlock && blockIsEmpty(line.block)) {
         // Nothing to empty: place the caret and let insert mode take over.
-        const [node, offset] = blockBoundary(block, false)
+        const [node, offset] = blockBoundary(line.block, false)
         selection.setBaseAndExtent(node, offset, node, offset)
         return true
     }
-    // The edit visual line change makes: selecting the whole block and
-    // inserting nothing empties it through the page's own editor.
-    selection.selectAllChildren(block)
+    if (line.wholeBlock) {
+        // The edit visual line change makes: selecting the whole block and
+        // inserting nothing empties it through the page's own editor.
+        selection.selectAllChildren(line.block)
+    } else {
+        // Keep the hard break that ends the line: cc leaves an empty line
+        // for the replacement text, not a merged neighbour.
+        const [startNode, startOffset] = lineContentStart(line)
+        const [endNode, endOffset] = lineContentEnd(line)
+        if (!startNode || !endNode ||
+            !e.contains(startNode) || !e.contains(endNode)) return false
+        selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset)
+    }
     return e.ownerDocument.execCommand("insertText", false, "")
 }

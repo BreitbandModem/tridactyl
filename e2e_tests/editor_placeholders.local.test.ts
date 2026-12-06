@@ -35,6 +35,8 @@ async function open(driver: Driver) {
             await tri.config.set("inputmaps", "d", "vim.operator_start d")
             await tri.config.set("inputmaps", "D", "vim.delete_to_line_end")
             await tri.config.set("inputmaps", "x", "vim.delete_under_caret")
+            await tri.config.set("inputmaps", "V", "vim.visual_line_start")
+            await tri.config.set("inputmaps", "q", "vim.visual_inside_paragraph")
             await tri.config.set("inputmodeblockunmapped", "true")
         })()
     `)
@@ -86,7 +88,7 @@ test("D deletes only the visible line rest and keeps hard breaks", async () => {
         .toBe(`<strong>4. Visualization</strong><br>Boa<br><br class="ProseMirror-trailingBreak">${zwsp}`)
 })
 
-test("dd removes the whole paragraph including its trailing hard breaks", async () => {
+test("dd removes only the hard-break line, not its paragraph", async () => {
     const driver = await getDriver()
     await open(driver)
     await driver.executeScript(`
@@ -98,6 +100,40 @@ test("dd removes the whole paragraph including its trailing hard breaks", async 
     await driver.actions().sendKeys("d").perform()
     const paragraphs = await driver.executeScript<string>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent).join("|")')
     expect(paragraphs).not.toContain("Board")
+    expect(paragraphs).toContain("4. Visualization")
     expect(await driver.executeScript<string>('return [...document.querySelectorAll("#rich h1")].map(h => h.textContent).join("")'))
         .toContain("5. Translation")
+})
+
+test("V selects and deletes one hard-break line", async () => {
+    const driver = await getDriver()
+    await open(driver)
+    await driver.executeScript(`
+        const p = [...document.querySelectorAll("#rich p")].find(p => p.textContent.includes("Board"))
+        const text = [...p.childNodes].find(n => n.nodeType === 3 && n.textContent.includes("Board"))
+        document.getSelection().setBaseAndExtent(text, 3, text, 3)
+    `)
+    await driver.actions().sendKeys("V").perform()
+    const selected = await driver.executeScript<string>('return document.getSelection().toString()')
+    expect(selected).toContain("Board with data")
+    expect(selected).not.toContain("4. Visualization")
+    await driver.actions().sendKeys("d").perform()
+    const paragraphs = await driver.executeScript<string>('return [...document.querySelectorAll("#rich p")].map(p => p.textContent).join("|")')
+    expect(paragraphs).not.toContain("Board")
+    expect(paragraphs).toContain("4. Visualization")
+})
+
+test("ip stops at the next web paragraph", async () => {
+    const driver = await getDriver()
+    await open(driver)
+    await driver.executeScript(`
+        const p = [...document.querySelectorAll("#rich p")].find(p => p.textContent.includes("Producers"))
+        const text = [...p.childNodes].find(n => n.nodeType === 3 && n.textContent.includes("Producers"))
+        document.getSelection().setBaseAndExtent(text, 3, text, 3)
+    `)
+    await driver.actions().sendKeys("q").perform()
+    const selected = await driver.executeScript<string>('return document.getSelection().toString()')
+    expect(selected).toContain("1. Problem")
+    expect(selected).toContain("Producers")
+    expect(selected).not.toContain("4. Visualization")
 })

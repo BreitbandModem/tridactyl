@@ -15,6 +15,7 @@ import {
     rich,
     textarea,
 } from "@src/lib/vim/test_helpers"
+import { yankWholeLine } from "@src/lib/vim/yank"
 
 let execCommand: jest.Mock
 
@@ -161,5 +162,64 @@ describe("rich editors", () => {
         expect(change_line(editor)).toBe(true)
         expect(second.textContent).toBe("")
         expect(editor.textContent).toBe("one")
+    })
+
+    test("dd deletes one hard-break line, not its whole block", async () => {
+        const editor = rich("<p>one<br>two<br>three</p><p>tail</p>")
+        const p = editor.querySelector("p")
+        const two = p.childNodes[2] as Text
+        caretAt(two, 1)
+        await expect(delete_line(editor)).resolves.toBe(true)
+        expect(p.innerHTML).toBe("one<br>three")
+        expect(p.textContent).toBe("onethree")
+        expect(editor.querySelectorAll("p")[1].textContent).toBe("tail")
+    })
+
+    test("dd on the last hard-break line keeps the preceding break out of the block", async () => {
+        const editor = rich("<p>one<br>two<br>three</p>")
+        const p = editor.querySelector("p")
+        const three = p.childNodes[4] as Text
+        caretAt(three, 1)
+        await expect(delete_line(editor)).resolves.toBe(true)
+        expect(p.innerHTML).toBe("one<br>two")
+    })
+
+    test("dd on the first hard-break line leaves the rest of the block", async () => {
+        const editor = rich("<p>one<br>two<br>three</p>")
+        const p = editor.querySelector("p")
+        caretAt(p.childNodes[0] as Text, 1)
+        await expect(delete_line(editor)).resolves.toBe(true)
+        expect(p.innerHTML).toBe("two<br>three")
+    })
+
+    test("cc empties only the hard-break line and keeps the break", () => {
+        const editor = rich("<p>one<br>two<br>three</p>")
+        const p = editor.querySelector("p")
+        caretAt(p.childNodes[2] as Text, 1)
+        expect(change_line(editor)).toBe(true)
+        expect(p.innerHTML).toBe("one<br><br>three")
+    })
+
+    test("yy yanks one hard-break line with a trailing newline", () => {
+        const editor = rich("<p>one<br>two<br>three</p>")
+        const two = editor.querySelector("p").childNodes[2] as Text
+        caretAt(two, 1)
+        expect(yankWholeLine(editor)).toBe("two\n")
+    })
+
+    test("dd before a trailing placeholder line keeps the visible line", async () => {
+        const zwsp = "\u200b"
+        const editor = rich(
+            `<p><strong>4. Visualization</strong><br>Board with data<br>` +
+            `<br class="ProseMirror-trailingBreak">${zwsp}</p>`,
+        )
+        const p = editor.querySelector("p")
+        const board = Array.from(p.childNodes)
+            .find(node => node.nodeType === Node.TEXT_NODE &&
+                node.textContent.includes("Board")) as Text
+        caretAt(board, 3)
+        await expect(delete_line(editor)).resolves.toBe(true)
+        expect(p.textContent).not.toContain("Board")
+        expect(p.textContent).toContain("4. Visualization")
     })
 })
