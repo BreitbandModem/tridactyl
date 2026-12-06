@@ -71,3 +71,13 @@ text/search inputs, textarea, `contenteditable`, `contenteditable="plaintext-onl
 and the email/number type-swap workaround. Behaviour suites should keep using
 hostile pages that mimic real editors (Slack Backspace, Jira Tab and
 `span.code`, ProseMirror trailing breaks) rather than only passive markup.
+
+`editor_shadow_dom.local.test.ts` covers editors in open, closed, nested and
+dynamically attached shadow roots, focus switching between hosts, and an
+iframe inside a shadow root. `editor_iframe.local.test.ts` covers same-origin
+frames (textarea, contenteditable, nested, `srcdoc`, `about:blank`, reload)
+and cross-origin pass-through. Same-origin assertions reach into the frame
+through `contentDocument`; the cross-origin case switches Selenium into the
+frame so the embedded page receives its own keys. Fields in another frame
+belong to another Window, so editor code must not use this realm's
+`instanceof` checks.
