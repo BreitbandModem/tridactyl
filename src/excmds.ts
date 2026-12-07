@@ -140,7 +140,9 @@ import "@src/lib/number.clamp"
 import * as CTSELF from "@src/.excmds_content.generated"
 import { CmdlineCmds as CtCmdlineCmds } from "@src/background/commandline_cmds"
 import { EditorCmds as CtEditorCmds } from "@src/background/editor"
+import { VimCmds as CtVimCmds } from "@src/background/vim"
 import * as DOM from "@src/lib/dom"
+import { dispatchSyntheticKey } from "@src/lib/vim/dom"
 import * as CommandLineContent from "@src/content/commandline_content"
 import * as scrolling from "@src/content/scrolling"
 import { ownTab } from "@src/lib/webext"
@@ -155,6 +157,7 @@ ALL_EXCMDS = {
     "": CTSELF,
     ex: CtCmdlineCmds,
     text: CtEditorCmds,
+    vim: CtVimCmds,
 }
 // }
 
@@ -176,6 +179,7 @@ import "@src/lib/number.mod"
 import * as BGSELF from "@src/.excmds_background.generated"
 import { CmdlineCmds as BgCmdlineCmds } from "@src/background/commandline_cmds"
 import { EditorCmds as BgEditorCmds } from "@src/background/editor"
+import { VimCmds as BgVimCmds } from "@src/background/vim"
 import { EditorCmds } from "@src/background/editor"
 import { firefoxVersionAtLeast } from "@src/lib/webext"
 import { parse_bind_args, modeMaps } from "@src/lib/binding"
@@ -191,6 +195,7 @@ ALL_EXCMDS = {
     "": BGSELF,
     ex: BgCmdlineCmds,
     text: BgEditorCmds,
+    vim: BgVimCmds,
 }
 /** @hidden */
 // }
@@ -6596,19 +6601,25 @@ export async function keyfeed(...args: string[]) {
     const option = arg.withDefaults(parsed, { "--page": false, "--type": "keydown" })
     const usePage = option["--page"]
     const eventType = option["--type"]
+    const explicitType = parsed["--type"] !== undefined
     const mapstr = option._.join(" ")
     const keyseq = mapstrToKeyseq(mapstr)
 
     const spoofKey = (k: MinimalKey) => {
-        const event = new KeyboardEvent(eventType, {
-            ...k,
-            bubbles: true,
-            cancelable: true,
+        // Deep target, page realm and legacy key fields all come from the
+        // editor dispatcher; --type still selects a single event when given.
+        const target = DOM.activeElement() as HTMLElement
+        if (!target) return
+        dispatchSyntheticKey(target, {
+            key: k.key,
+            ctrlKey: k.ctrlKey,
+            altKey: k.altKey,
+            shiftKey: k.shiftKey,
+            metaKey: k.metaKey,
+            kind: explicitType
+                ? eventType as "keydown" | "keypress" | "keyup"
+                : undefined,
         })
-        const focus = document.activeElement
-        if (focus) {
-            focus.dispatchEvent(event)
-        }
     }
 
     for (const k of keyseq) {

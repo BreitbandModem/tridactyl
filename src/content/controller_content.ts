@@ -1,5 +1,6 @@
 import { isTextEditable, activeElement } from "@src/lib/dom"
 import { contentState, ModeName } from "@src/content/state_content"
+import { isEditorFieldMode } from "@src/lib/vim/modes"
 import Logger from "@src/lib/logging"
 import * as controller from "@src/lib/controller"
 import {
@@ -14,6 +15,7 @@ import {
 
 import * as hinting from "@src/content/hinting"
 import * as gobblemode from "@src/parsers/gobblemode"
+import * as editormodes from "@src/parsers/editormodes"
 import * as generic from "@src/parsers/genericmode"
 import * as nmode from "@src/parsers/nmode"
 import * as Messaging from "@src/lib/messaging"
@@ -168,11 +170,15 @@ function* ParserController() {
     } = {
         normal: keys => generic.parser("nmaps", keys, isCountAware()),
         insert: keys => generic.parser("imaps", keys, isCountAware()),
-        input: keys => generic.parser("inputmaps", keys, isCountAware()),
+        input: keys => editormodes.input(keys, isCountAware()),
         ignore: keys => generic.parser("ignoremaps", keys, isCountAware()),
         hint: hinting.parser,
         gobble: gobblemode.parser,
         visual: keys => generic.parser("vmaps", keys, isCountAware()),
+        editorvisual: keys => editormodes.visual("editorvisualmaps", keys),
+        editorvisualline: keys => editormodes.visual("editorvisuallinemaps", keys),
+        editoroperator: editormodes.operator,
+        editorchar: editormodes.charParser,
         nmode: nmode.parser,
     }
 
@@ -232,7 +238,7 @@ function* ParserController() {
                     currentMode !== "nmode" &&
                     currentMode !== "ignore" &&
                     currentMode !== "hint" &&
-                    currentMode !== "input"
+                    !isEditorFieldMode(currentMode)
                 ) {
                     if (textEditable) {
                         if (currentMode !== "insert") {
@@ -241,7 +247,7 @@ function* ParserController() {
                     } else if (currentMode === "insert") {
                         contentState.mode = "normal"
                     }
-                } else if (currentMode === "input" && !textEditable) {
+                } else if (isEditorFieldMode(currentMode) && !textEditable) {
                     contentState.mode = "normal"
                 }
 

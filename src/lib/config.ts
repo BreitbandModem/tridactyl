@@ -18,6 +18,11 @@
  */
 import * as R from "ramda"
 import * as binding from "@src/lib/binding"
+import {
+    editorOperatorMaps,
+    editorVisualLineMaps,
+    editorVisualMaps,
+} from "@src/lib/vim/modes"
 import * as platform from "@src/lib/platform"
 import { DeepPartial } from "tsdef"
 
@@ -246,6 +251,18 @@ export class default_config {
          */
         "🕷🕷INHERITS🕷🕷": "imaps",
     }
+
+    /** Block unbound printable and editing keys in input mode while focused on an editable field. */
+    inputmodeblockunmapped: "true" | "false" = "false"
+
+    /** Motions for selecting text inside editable fields. Enter with `bind --mode=input v mode editorvisual`. */
+    editorvisualmaps: Record<string, string> = editorVisualMaps
+
+    /** Select whole editor lines. Enter with `bind --mode=input V vim.visual_line_start`. */
+    editorvisuallinemaps: Record<string, string> = editorVisualLineMaps
+
+    /** Follow-up motions for opt-in `d`/`c` editor operators. */
+    editoroperatormaps: Record<string, string> = editorOperatorMaps
 
     /**
      * Disable Tridactyl almost completely within a page, e.g. `seturl ^https?://mail.google.com superignore true`. Only takes affect on page reload.

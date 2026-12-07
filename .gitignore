@@ -1,6 +1,7 @@
 AMOKEYS
 build
 node_modules
+e2e_tests/sandboxes/dist
 src/grammars/*.ts
 generated
 web-ext-artifacts
@@ -17,3 +18,4 @@ tags
 .build_cache/
 yarn-error.log
 *.orig
+scripts/install-matthias.sh

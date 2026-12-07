@@ -9,6 +9,10 @@ export type ModeName =
     | "gobble"
     | "input"
     | "visual"
+    | "editorvisual"
+    | "editorvisualline"
+    | "editoroperator"
+    | "editorchar"
     | "nmode"
 
 export class PrevInput {
