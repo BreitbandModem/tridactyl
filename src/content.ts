@@ -71,6 +71,7 @@ const visual = await import("@src/lib/visual")
 const metadata = await import("@src/.metadata.generated")
 const { tabTgroup } = await import("@src/lib/tab_groups")
 const completion_providers = await import("@src/completions/providers")
+const externalApi = await import("@src/interop/external_api_content")
 
 controller.setExCmds({
     "": excmds_content,
@@ -106,6 +107,15 @@ messaging.addListener("omniscient_content", messaging.attributeCaller(omniscient
 
 // eslint-disable-next-line @typescript-eslint/require-await
 messaging.addListener("alive", async () => true)
+
+// The generic external extension interface. Registered only after the
+// superignore check above, so a disabled tab cannot answer `ping` or run
+// external commands.
+externalApi.registerExternalApiContent({
+    mode: mode => excmds.mode(mode),
+    unfocus: () => excmds.unfocus(),
+    hint: () => excmds.hint(),
+})
 
 function listen(elem: Window | HTMLElement | HTMLFrameElement) {
     elem.removeEventListener(

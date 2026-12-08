@@ -1,0 +1,124 @@
+/** Content half of Tridactyl's generic external extension API.
+ *
+ * The handler runs in Tridactyl's content script, normally the top frame of
+ * the sender's tab. It invokes the vanilla `mode`, `unfocus` and `hint`
+ * implementations and reports the post-state so the client can verify the
+ * sequence it composed.
+ */
+
+import {
+    errorText,
+    failure,
+    parseExternalCommand,
+    serializeHintTarget,
+} from "@src/interop/external_api"
+import {
+    EXTERNAL_API_COMMANDS,
+    EXTERNAL_API_NAME,
+    EXTERNAL_API_VERSION,
+    ExternalApiResponse,
+    ExternalApiState,
+} from "@src/interop/external_api_types"
+import { contentState } from "@src/content/state_content"
+import { activeElement, isTextEditable } from "@src/lib/dom"
+
+export interface ExternalApiDependencies {
+    mode(mode: string): void
+    unfocus(): void
+    hint(): Promise<unknown>
+}
+
+export function externalApiPostState(): ExternalApiState {
+    const active = activeElement()
+    return {
+        mode: String(contentState.mode || ""),
+        editable: active ? isTextEditable(active) : false,
+        hintActive: contentState.mode === "hint",
+    }
+}
+
+/** Run one validated external command. Async because `hint` resolves only
+ * after the user selects or cancels a hint. */
+export async function handleExternalCommand(
+    command: unknown,
+    rawArgs: unknown,
+    deps: ExternalApiDependencies,
+): Promise<ExternalApiResponse> {
+    const parsed = parseExternalCommand(command, rawArgs)
+    if ("error" in parsed) return failure(parsed.error)
+
+    try {
+        switch (parsed.command) {
+            case "ping":
+                return {
+                    ok: true,
+                    api: EXTERNAL_API_NAME,
+                    version: EXTERNAL_API_VERSION,
+                    commands: EXTERNAL_API_COMMANDS,
+                    // The current content mode is useful for clients that
+                    // want to know whether Tridactyl is already in insert,
+                    // normal, hint, ignore, etc.
+                    mode: String(contentState.mode || ""),
+                }
+            case "mode":
+                deps.mode(parsed.args[0])
+                return { ok: true, ...externalApiPostState() }
+            case "unfocus":
+                deps.unfocus()
+                return { ok: true, ...externalApiPostState() }
+            case "hint": {
+                if (contentState.mode === "hint")
+                    return failure("hint already active")
+                const result = await deps.hint()
+                // `reset()` resolves a cancelled hint, or a hint run with no
+                // targets, with the empty string. Any other value is the
+                // selected action's return value.
+                if (result === "") {
+                    return {
+                        ok: true,
+                        status: "cancelled",
+                        ...externalApiPostState(),
+                    }
+                }
+                const target = serializeHintTarget(result)
+                return {
+                    ok: true,
+                    status: "selected",
+                    ...(target ? { target } : {}),
+                    ...externalApiPostState(),
+                }
+            }
+        }
+    } catch (error) {
+        return failure(errorText(error))
+    }
+}
+
+/** Build the `browser.runtime.onMessage` listener used in the content script.
+ * Returning a Promise (rather than calling `sendResponse` later) keeps the
+ * message channel open for the asynchronous hint command. */
+export function makeExternalApiListener(deps: ExternalApiDependencies) {
+    return (message: unknown): Promise<ExternalApiResponse> | undefined => {
+        if (
+            !message ||
+            typeof message !== "object" ||
+            (message as { type?: unknown }).type !== "external_api_command"
+        )
+            return undefined
+        const externalMessage = message as {
+            command?: unknown
+            args?: unknown
+        }
+        return handleExternalCommand(
+            externalMessage.command,
+            externalMessage.args,
+            deps,
+        ).catch(error => failure(errorText(error)))
+    }
+}
+
+export function registerExternalApiContent(
+    deps: ExternalApiDependencies,
+): void {
+    browser.runtime.onMessage.addListener(makeExternalApiListener(deps))
+}
