@@ -19,6 +19,7 @@ export type TabMessageType =
     | "tab_changes"
     | "stop_buffering_page_keys"
     | "commandline_frame_ready_to_receive_messages"
+    | "vimceratops_host"
 
 export type NonTabMessageType =
     | "browser_action_background"

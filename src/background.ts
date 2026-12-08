@@ -33,6 +33,7 @@ import * as meta from "@src/background/meta"
 import * as Logging from "@src/lib/logging"
 import * as Proxy from "@src/lib/proxy"
 import { tabsProxy } from "@src/lib/tabs"
+import * as vimceratops from "@src/interop/vimceratops_background"
 
 // Add various useful modules to the window for debugging
 ;(window as any).tri = Object.assign(Object.create(null), {
@@ -274,6 +275,7 @@ const messages = {
 export type Messages = typeof messages
 
 messaging.setupListener(messages)
+vimceratops.registerVimceratopsInterop()
 // Listen for statistics from the background script and store
 // them. Set this one up to log directly to the statsLogger instead of
 // going through messaging.

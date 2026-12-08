@@ -71,6 +71,7 @@ const visual = await import("@src/lib/visual")
 const metadata = await import("@src/.metadata.generated")
 const { tabTgroup } = await import("@src/lib/tab_groups")
 const completion_providers = await import("@src/completions/providers")
+const vimceratops = await import("@src/interop/vimceratops_content")
 
 controller.setExCmds({
     "": excmds_content,
@@ -106,6 +107,15 @@ messaging.addListener("omniscient_content", messaging.attributeCaller(omniscient
 
 // eslint-disable-next-line @typescript-eslint/require-await
 messaging.addListener("alive", async () => true)
+
+// The narrow Vimceratops host interface. Registered only after the
+// superignore check above, so a disabled tab cannot answer `ping` or run
+// host commands.
+vimceratops.registerVimceratopsContent({
+    mode: mode => excmds.mode(mode),
+    unfocus: () => excmds.unfocus(),
+    hint: () => excmds.hint(),
+})
 
 function listen(elem: Window | HTMLElement | HTMLFrameElement) {
     elem.removeEventListener(
