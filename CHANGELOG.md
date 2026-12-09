@@ -9,6 +9,7 @@
     - `:apropos` now shows matches of multiple words in any order and with any number of words between them
     - `:splitnext` added bound to `gs{w,l,h}` to switch between split windows. There's no official API for creating them yet, but on Linux with xdotool and `:native` working you can use the new `;n` hint mode to open them. Or manually right click a link and press `m` ([#5493](https://github.com/tridactyl/tridactyl/issues/5493))
     - counts are now supported in visual mode ([#5526](https://github.com/tridactyl/tridactyl/issues/5526))
+    - other extensions can now list and run the keys the user has bound for them in `external<context>@<extension-id>maps` namespaces through a small keymap-only message API (see `src/interop/README.md`)
 
 - Bug fixes
 

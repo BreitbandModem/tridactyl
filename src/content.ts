@@ -71,6 +71,8 @@ const visual = await import("@src/lib/visual")
 const metadata = await import("@src/.metadata.generated")
 const { tabTgroup } = await import("@src/lib/tab_groups")
 const completion_providers = await import("@src/completions/providers")
+const externalApi = await import("@src/interop/external_api_content")
+const { externalMapName } = await import("@src/interop/external_api")
 
 controller.setExCmds({
     "": excmds_content,
@@ -106,6 +108,19 @@ messaging.addListener("omniscient_content", messaging.attributeCaller(omniscient
 
 // eslint-disable-next-line @typescript-eslint/require-await
 messaging.addListener("alive", async () => true)
+
+// The generic external extension interface. Registered only after the
+// superignore check above, so a disabled tab cannot answer external
+// commands. A client only ever reaches its own
+// `external<context>@<client-id>maps` namespace, which is empty unless the
+// user has bound something there.
+externalApi.registerExternalApiContent({
+    externalBindingMap: (client, context) =>
+        config.getDynamic(externalMapName(client, context)) || {},
+    // resolveExCmd rather than acceptExCmd so an external run never
+    // replaces the command the user's `:repeat` would execute.
+    runExternalBinding: command => controller.resolveExCmd(command)(),
+})
 
 function listen(elem: Window | HTMLElement | HTMLFrameElement) {
     elem.removeEventListener(
