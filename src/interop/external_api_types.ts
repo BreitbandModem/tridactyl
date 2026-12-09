@@ -2,7 +2,8 @@
  *
  * These are the only shapes a client extension needs. The API is deliberately
  * small and versioned: `ping`, `mode`, `unfocus`, `hint`, `bindings` and
- * `runbinding`.
+ * `runbinding`. `hint` accepts a validated subset of the normal `:hint`
+ * arguments.
  */
 
 export const EXTERNAL_API_NAME = "tridactyl"

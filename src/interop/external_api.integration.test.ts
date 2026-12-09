@@ -49,6 +49,7 @@ test("a registered client can call the external API with sendMessage", async () 
 
     registerExternalApi()
     const runExternalBinding = jest.fn(async () => "")
+    const hintMock = jest.fn(async () => "")
     const externalMaps: Record<string, Record<string, string>> = {
         visual: { f: "hint -c .slack-format-button" },
     }
@@ -59,7 +60,7 @@ test("a registered client can call the external API with sendMessage", async () 
         unfocus: () => {
             contentState.mode = "normal"
         },
-        hint: async () => "",
+        hint: hintMock,
         externalBindingMap: context => externalMaps[context] || {},
         runExternalBinding,
     })
@@ -103,6 +104,16 @@ test("a registered client can call the external API with sendMessage", async () 
         ok: true,
         bindings: { normal: [], visual: ["f"] },
     })
+
+    const hintResponse = await anyBrowser.runtime.sendMessage(TRIDACTYL_ID, {
+        api: EXTERNAL_API_NAME,
+        version: EXTERNAL_API_VERSION,
+        command: "hint",
+        args: ["-J", "-c", ".slack-format-button"],
+    })
+
+    expect(hintResponse).toMatchObject({ ok: true, status: "cancelled" })
+    expect(hintMock).toHaveBeenCalledWith(["-J", "-c", ".slack-format-button"])
 
     const run = await anyBrowser.runtime.sendMessage(TRIDACTYL_ID, {
         api: EXTERNAL_API_NAME,

@@ -23,14 +23,63 @@ import {
 } from "@src/interop/external_api_types"
 import { contentState } from "@src/content/state_content"
 import { activeElement, isTextEditable } from "@src/lib/dom"
+import { HintConfig, OpenMode } from "@src/lib/hint_util"
 
 export interface ExternalApiDependencies {
     mode(mode: string): void
     unfocus(): void
-    hint(): Promise<unknown>
+    hint(args: string[]): Promise<unknown>
     /** Merged `externalmaps` and `external${context}maps`. */
     externalBindingMap(context: string): Record<string, string>
     runExternalBinding(command: string): Promise<unknown>
+}
+
+/** Reject hint options that execute code or perform an action other than
+ * selecting a hint. Only flags used to choose hint targets are accepted. */
+export function hintValidationError(config: HintConfig): string | null {
+    if (config.callback !== null) return "hint callbacks are not allowed"
+    if (config.excmd !== null) return "hint excmds are not allowed"
+    if (config.pipeAttribute !== null) return "hint -pipe is not allowed"
+    if (config.rapid) return "hint rapid mode is not allowed"
+    if (config.immediate) return "hint -! is not allowed"
+    if (config.includeInvisible) return "hint -V is not allowed"
+    if (config.openMode !== OpenMode.Default)
+        return "hint action flags are not allowed"
+    if (config.textFilter instanceof RegExp) return "hint -fr is not allowed"
+    if (config.warnings.length > 0)
+        return `invalid hint arguments: ${config.warnings[0]}`
+    return null
+}
+
+/** Re-serialise a validated config into the small set of safe hint flags. The
+ * raw client arguments are never executed; the handler runs these canonical
+ * arguments so validation and execution describe the same configuration. */
+export function canonicalHintArgs(config: HintConfig): string[] {
+    const args: string[] = []
+    if (!config.jshints) args.push("-J")
+    if (config.selectors.length > 0) {
+        args.push(config.includeDefaultHintables ? "-C" : "-c")
+        args.push(config.selectors.join(" "))
+    }
+    if (config.selectorsExclude.length > 0) {
+        args.push("-x")
+        args.push(config.selectorsExclude.join(" "))
+    }
+    if (typeof config.textFilter === "string") {
+        args.push("-f")
+        args.push(config.textFilter)
+    }
+    return args
+}
+
+/** Parse and validate external `hint` arguments. */
+export function parseExternalHintArgs(
+    rawArgs: string[],
+): { args: string[] } | { error: string } {
+    const config = HintConfig.parse(rawArgs)
+    const error = hintValidationError(config)
+    if (error) return { error }
+    return { args: canonicalHintArgs(config) }
 }
 
 export function externalApiPostState(): ExternalApiState {
@@ -74,7 +123,9 @@ export async function handleExternalCommand(
             case "hint": {
                 if (contentState.mode === "hint")
                     return failure("hint already active")
-                const result = await deps.hint()
+                const hint = parseExternalHintArgs(parsed.args)
+                if ("error" in hint) return failure(hint.error)
+                const result = await deps.hint(hint.args)
                 // `reset()` resolves a cancelled hint, or a hint run with no
                 // targets, with the empty string. Any other value is the
                 // selected action's return value.

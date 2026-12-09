@@ -128,6 +128,10 @@ export function parseExternalCommand(
     if (command === "mode") {
         if (args.length !== 1 || !args[0])
             return { error: "mode needs one non-empty argument" }
+    } else if (command === "hint") {
+        // `hint` arguments are parsed and checked semantically by the content
+        // handler, where HintConfig is available. The envelope checks above
+        // still apply to every argument.
     } else if (command === "bindings") {
         if (args.length < 1 || args.length > MAX_EXTERNAL_CONTEXTS)
             return {

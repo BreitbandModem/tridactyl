@@ -114,7 +114,7 @@ messaging.addListener("alive", async () => true)
 externalApi.registerExternalApiContent({
     mode: mode => excmds.mode(mode),
     unfocus: () => excmds.unfocus(),
-    hint: () => excmds.hint(),
+    hint: args => excmds.hint(...args),
     externalBindingMap: context => ({
         ...(config.getDynamic("externalmaps") || {}),
         ...(config.getDynamic(`external${context}maps`) || {}),

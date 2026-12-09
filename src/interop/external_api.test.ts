@@ -70,6 +70,12 @@ describe("protocol", () => {
             args: ["normal"],
         })
         expect(
+            parseExternalRequest(request("hint", ["-J", "-c", ".toolbar"])),
+        ).toEqual({
+            command: "hint",
+            args: ["-J", "-c", ".toolbar"],
+        })
+        expect(
             parseExternalRequest(
                 request("bindings", ["normal", "visual", "visualline"]),
             ),
@@ -92,7 +98,6 @@ describe("protocol", () => {
         [request("composite", ["x"]), "unknown command"],
         [request("mode"), "mode needs one non-empty argument"],
         [{ ...request("mode"), args: [1] }, "args must be strings"],
-        [request("hint", ["-F"]), "hint takes no arguments"],
         [request("ping", ["x"]), "ping takes no arguments"],
         [request("bindings"), "bindings needs 1-8 contexts"],
         [request("bindings", []), "bindings needs 1-8 contexts"],
@@ -327,13 +332,69 @@ describe("content handler", () => {
         ).resolves.toEqual(failure("no hint targets"))
     })
 
-    test("rejects unknown commands and hint arguments", async () => {
+    test("accepts only hint target-selection flags and canonicalises them", async () => {
+        const hint = jest.fn(async () => "")
+        const dependencies = deps({ hint })
+        await expect(
+            handleExternalCommand(
+                "hint",
+                ["-Jc", ".toolbar", "-x", ".ignored", "-f", "Edit"],
+                dependencies,
+            ),
+        ).resolves.toMatchObject({ ok: true, status: "cancelled" })
+        expect(hint).toHaveBeenCalledWith([
+            "-J",
+            "-c",
+            ".toolbar",
+            "-x",
+            ".ignored",
+            "-f",
+            "Edit",
+        ])
+    })
+
+    test("keeps -C and a JavaScript-free selector", async () => {
+        const hint = jest.fn(async () => "")
+        const dependencies = deps({ hint })
+        await handleExternalCommand(
+            "hint",
+            ["-J", "-C", ".toolbar"],
+            dependencies,
+        )
+        expect(hint).toHaveBeenCalledWith(["-J", "-C", ".toolbar"])
+    })
+
+    test("a plain hint still runs with no arguments", async () => {
+        const hint = jest.fn(async () => "")
+        const dependencies = deps({ hint })
+        await handleExternalCommand("hint", [], dependencies)
+        expect(hint).toHaveBeenCalledWith([])
+    })
+
+    test.each([
+        [["-F", "e => e"], "hint callbacks are not allowed"],
+        [["-W", "js", "alert(1)"], "hint excmds are not allowed"],
+        [["-pipe", "a", "href"], "hint -pipe is not allowed"],
+        [["-q"], "hint rapid mode is not allowed"],
+        [["-!"], "hint -! is not allowed"],
+        [["-V"], "hint -V is not allowed"],
+        [["-b"], "hint action flags are not allowed"],
+        [["-t"], "hint action flags are not allowed"],
+        [["-k"], "hint action flags are not allowed"],
+        [["-fr", "x+"], "hint -fr is not allowed"],
+        [["-Z"], "invalid hint arguments: unknown flag -Z"],
+    ])("rejects unsafe hint arguments %j", async (args, error) => {
+        const dependencies = deps()
+        await expect(
+            handleExternalCommand("hint", args, dependencies),
+        ).resolves.toEqual(failure(error))
+        expect(dependencies.hint).not.toHaveBeenCalled()
+    })
+
+    test("rejects unknown commands", async () => {
         await expect(
             handleExternalCommand("native", [], deps()),
         ).resolves.toEqual(failure("unknown command"))
-        await expect(
-            handleExternalCommand("hint", ["-F"], deps()),
-        ).resolves.toEqual(failure("hint takes no arguments"))
     })
 
     test("bindings merges shared and context maps without commands", async () => {

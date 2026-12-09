@@ -25,11 +25,13 @@ A registered client can only send from a content script, because Tridactyl answe
 | `ping` | none | API version, supported commands and the current Tridactyl mode. |
 | `mode X` | one mode name | Runs vanilla `mode X` and returns the post-state. |
 | `unfocus` | none | Blurs the deep active element, resets hints and returns the post-state. |
-| `hint` | none | Runs Tridactyl hint mode and resolves on selection or cancellation. |
+| `hint` | optional target-selection flags | Runs Tridactyl hint mode and resolves on selection or cancellation. |
 | `bindings` | 1–8 context names | Canonical keys configured in `externalmaps` plus `external<context>maps`. |
 | `runbinding` | one context and one key | Runs the user-configured command for that key. |
 
 `mode` and `unfocus` keep Tridactyl's existing semantics. For a deterministic release, call `unfocus` and then `mode normal`, and check `editable` in the response.
+
+`hint` accepts only the target-selection subset of `:hint` arguments: `-c`/`-C` selectors, `-x` exclusions, `-f` text filters and `-J`. Callbacks (`-F`), command execution (`-W`), pipes, rapid/immediate modes, action/open modes, invisible elements and regex filters (`-fr`) are rejected. The host parses with `HintConfig`, re-serialises the validated configuration and runs only those canonical flags; raw client arguments never reach the hint implementation. An old host rejects arguments, so a client should retry the plain `hint`.
 
 ## External binding namespaces
 
