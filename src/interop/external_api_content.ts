@@ -56,6 +56,11 @@ export function externalApiPostState(): ExternalApiState {
     }
 }
 
+/** Set while an external `hint` request is starting or active. `hint()` only
+ * sets `contentState.mode` once it has scanned the page, so the mode check
+ * alone would let two concurrent requests start two hint sessions. */
+let hintRequestPending = false
+
 /** Run one validated external command. Async because `hint` resolves only
  * after the user selects or cancels a hint. */
 export async function handleExternalCommand(
@@ -86,27 +91,37 @@ export async function handleExternalCommand(
                 deps.unfocus()
                 return { ok: true, ...externalApiPostState() }
             case "hint": {
-                if (contentState.mode === "hint")
+                if (hintRequestPending || contentState.mode === "hint")
                     return failure("hint already active")
                 const hint = parseExternalHintArgs(parsed.args)
                 if ("error" in hint) return failure(hint.error)
-                const result = await deps.hint(hint.args)
-                // `reset()` resolves a cancelled hint, or a hint run with no
-                // targets, with the empty string. Any other value is the
-                // selected action's return value.
-                if (result === "") {
+                hintRequestPending = true
+                try {
+                    const result = await deps.hint(hint.args)
+                    // `reset()` resolves a cancelled non-rapid hint, or a
+                    // hint run with no targets, with the empty string. Rapid
+                    // hints resolve with an array of selections, which is
+                    // empty when the user cancels without selecting one. Any
+                    // other value is the selected action's return value.
+                    if (
+                        result === "" ||
+                        (Array.isArray(result) && result.length === 0)
+                    ) {
+                        return {
+                            ok: true,
+                            status: "cancelled",
+                            ...externalApiPostState(),
+                        }
+                    }
+                    const target = serializeHintTarget(result)
                     return {
                         ok: true,
-                        status: "cancelled",
+                        status: "selected",
+                        ...(target ? { target } : {}),
                         ...externalApiPostState(),
                     }
-                }
-                const target = serializeHintTarget(result)
-                return {
-                    ok: true,
-                    status: "selected",
-                    ...(target ? { target } : {}),
-                    ...externalApiPostState(),
+                } finally {
+                    hintRequestPending = false
                 }
             }
             case "bindings": {

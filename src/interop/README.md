@@ -31,7 +31,7 @@ A registered client can only send from a content script, because Tridactyl answe
 
 `mode` and `unfocus` keep Tridactyl's existing semantics. For a deterministic release, call `unfocus` and then `mode normal`, and check `editable` in the response.
 
-`hint` accepts `:hint` arguments. The host parses them with `HintConfig` and rejects only the two code-execution paths: JavaScript callbacks (`-F`) and arbitrary excmds (`-W`). Every other flag is a capability the client may use, including selectors, filters, action/open modes and rapid hinting. The arguments are passed to the vanilla `hint` implementation after this check. An old host rejects arguments, so a client should retry the plain `hint`.
+`hint` accepts `:hint` arguments. The host parses them with `HintConfig` and rejects only the two code-execution paths: JavaScript callbacks (`-F`) and arbitrary excmds (`-W`). Every other flag is a capability the client may use, including selectors, filters, action/open modes and rapid hinting. The arguments are passed to the vanilla `hint` implementation after this check. An old host rejects arguments, so a client should retry the plain `hint`. While a hint is starting or active, another `hint` command is rejected with `hint already active`.
 
 ## External binding namespaces
 
@@ -63,7 +63,7 @@ Successful responses include `ok: true`. Mode-changing commands add the post-sta
 { "ok": true, "mode": "normal", "editable": false, "hintActive": false }
 ```
 
-`hint` adds `status: "selected" | "cancelled"` and, for a selected element, a serializable `target` (`tag`, `id`, optional `href`).
+`hint` adds `status: "selected" | "cancelled"` and, for a selected element, a serializable `target` (`tag`, `id`, optional `href`). Rapid hinting (`-q`, `-br`) resolves with an array of selections; an empty array is reported as `cancelled`.
 
 `bindings` returns only keys:
 
@@ -74,9 +74,9 @@ Successful responses include `ok: true`. Mode-changing commands add the post-sta
 }
 ```
 
-`runbinding` returns `handled: false` for a stale or unknown key, or runs the command and returns `handled: true` with the post-state. `acceptExCmd` awaits async commands, so a hint binding resolves only when the hint is selected or cancelled.
+`runbinding` returns `handled: false` for a stale or unknown key, or runs the command and returns `handled: true` with the post-state. `handled` only says that a key resolved: Tridactyl logs command errors (bad excmd, missing `native` helper, a throwing `js` command) and still answers `handled: true`, so the response does not confirm that the command succeeded. `acceptExCmd` awaits async commands, so a hint binding resolves only when the hint is selected or cancelled.
 
-Errors use `{ "ok": false, "error": "..." }`.
+Envelope and argument errors use `{ "ok": false, "error": "..." }`.
 
 ## Security
 

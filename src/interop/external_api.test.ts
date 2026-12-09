@@ -312,6 +312,30 @@ describe("content handler", () => {
         })
     })
 
+    test("hint reports rapid cancellation as cancelled", async () => {
+        const dependencies = deps({ hint: jest.fn(async () => []) })
+        await expect(
+            handleExternalCommand("hint", ["-q"], dependencies),
+        ).resolves.toMatchObject({
+            ok: true,
+            status: "cancelled",
+            hintActive: false,
+        })
+    })
+
+    test("hint reports a non-empty rapid selection as selected", async () => {
+        const dependencies = deps({
+            hint: jest.fn(async () => [document.createElement("a")]),
+        })
+        await expect(
+            handleExternalCommand("hint", ["-q"], dependencies),
+        ).resolves.toMatchObject({
+            ok: true,
+            status: "selected",
+            hintActive: false,
+        })
+    })
+
     test("rejects a second hint while one is active", async () => {
         contentState.mode = "hint"
         const dependencies = deps()
@@ -319,6 +343,24 @@ describe("content handler", () => {
             handleExternalCommand("hint", [], dependencies),
         ).resolves.toEqual(failure("hint already active"))
         expect(dependencies.hint).not.toHaveBeenCalled()
+    })
+
+    test("rejects a second hint while the first is still starting", async () => {
+        let finishHint: (value: string) => void = () => {}
+        const hint = jest.fn(
+            () => new Promise<string>(resolve => (finishHint = resolve)),
+        )
+        const first = handleExternalCommand("hint", [], deps({ hint }))
+        // The first request is waiting for the hint resolver, but has not
+        // set contentState.mode yet.
+        await expect(
+            handleExternalCommand("hint", [], deps()),
+        ).resolves.toEqual(failure("hint already active"))
+        finishHint("")
+        await expect(first).resolves.toMatchObject({
+            ok: true,
+            status: "cancelled",
+        })
     })
 
     test("turns a hint failure into an error response", async () => {
@@ -436,7 +478,7 @@ describe("content handler", () => {
         expect(dependencies.runExternalBinding).not.toHaveBeenCalled()
     })
 
-    test("runbinding turns a command failure into an error response", async () => {
+    test("turns a runExternalBinding rejection into an error response", async () => {
         const dependencies = deps({
             externalBindingMap: jest.fn(() => ({ f: "hint" })),
             runExternalBinding: jest.fn(async () => {
