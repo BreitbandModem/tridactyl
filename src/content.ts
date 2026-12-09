@@ -115,6 +115,11 @@ externalApi.registerExternalApiContent({
     mode: mode => excmds.mode(mode),
     unfocus: () => excmds.unfocus(),
     hint: () => excmds.hint(),
+    externalBindingMap: context => ({
+        ...(config.getDynamic("externalmaps") || {}),
+        ...(config.getDynamic(`external${context}maps`) || {}),
+    }),
+    runExternalBinding: command => controller.acceptExCmd(command, "content"),
 })
 
 function listen(elem: Window | HTMLElement | HTMLFrameElement) {

@@ -433,6 +433,34 @@ export class default_config {
         "`": "gobble 1 markjump",
     }
 
+    /**
+     * Bindings exposed to registered external clients in every guest context.
+     *
+     * This is not a live Tridactyl mode. A client fetches the canonical keys
+     * and asks Tridactyl to run one of them by key. Bind it like any other
+     * mode: `bind --mode=external gs hint -c ".some-toolbar"`.
+     *
+     * External maps never inherit from `nmaps`: everything here is a grant to
+     * the registered clients, so keep sensitive bindings out.
+     */
+    externalmaps: Record<string, string> = {}
+
+    /**
+     * Like [[externalmaps]], but only available to a client's normal-mode
+     * context. A context-specific bind overrides the shared `externalmaps`
+     * entry for the same key.
+     */
+    externalnormalmaps: Record<string, string> = {}
+
+    /** External binds for the guest's visual context. See [[externalmaps]]. */
+    externalvisualmaps: Record<string, string> = {}
+
+    /**
+     * External binds for the guest's visual-line context. See
+     * [[externalmaps]].
+     */
+    externalvisuallinemaps: Record<string, string> = {}
+
     vmaps: Record<string, string> = {
         "<Escape>":
             "composite js tri.dom.getSelection().empty(); mode normal; hidecmdline",

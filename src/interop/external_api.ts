@@ -9,12 +9,15 @@ import {
     EXTERNAL_API_COMMANDS,
     EXTERNAL_API_NAME,
     EXTERNAL_API_VERSION,
+    EXTERNAL_CONTEXT_PATTERN,
     ExternalApiCommand,
     ExternalApiResponse,
     ExternalHintTarget,
     MAX_EXTERNAL_API_ARGS,
     MAX_EXTERNAL_API_ARG_LENGTH,
+    MAX_EXTERNAL_CONTEXTS,
 } from "@src/interop/external_api_types"
+import { canonicaliseMapstr, parseMapstr } from "@src/lib/keyseq"
 
 /** Manifest IDs of extensions allowed to call the external API. Add a client
  * here after agreeing on its ID. An unauthorized sender is ignored. */
@@ -45,6 +48,60 @@ export function isExternalApiCommand(
     )
 }
 
+export function isExternalContext(value: unknown): value is string {
+    return typeof value === "string" && EXTERNAL_CONTEXT_PATTERN.test(value)
+}
+
+/** Bindings inherit from other maps with this key. External maps never
+ * inherit, so it is not a key a client can request or run. */
+export const EXTERNAL_INHERITS_KEY = "🕷🕷INHERITS🕷🕷"
+
+function canonicalKey(mapstr: string): string | null {
+    try {
+        const parsed = parseMapstr(mapstr)
+        // Direction-specific binds cannot be represented faithfully by a
+        // single guest key event, so they are not exposed.
+        if (parsed.hasExplicitDirection) return null
+        const canonical = canonicaliseMapstr(mapstr)
+        return canonical || null
+    } catch (_) {
+        // A malformed map key is not worth rejecting the whole map for.
+        return null
+    }
+}
+
+/** Canonical, de-duplicated and sorted keys from one external map. */
+export function externalBindingKeys(
+    map: Record<string, string> | undefined,
+): string[] {
+    if (!map) return []
+    const keys = new Set<string>()
+    for (const mapstr of Object.keys(map)) {
+        if (mapstr === EXTERNAL_INHERITS_KEY) continue
+        if (!map[mapstr]) continue
+        const key = canonicalKey(mapstr)
+        if (key) keys.add(key)
+    }
+    return Array.from(keys).sort()
+}
+
+/** Resolve a requested key against a raw external map. The command string is
+ * returned to the host only; it never leaves Tridactyl. */
+export function resolveExternalBinding(
+    map: Record<string, string> | undefined,
+    requestedKey: string,
+): string | undefined {
+    if (!map) return undefined
+    const requested = canonicalKey(requestedKey)
+    if (!requested) return undefined
+    for (const [mapstr, command] of Object.entries(map)) {
+        if (mapstr === EXTERNAL_INHERITS_KEY) continue
+        if (!command) continue
+        if (canonicalKey(mapstr) === requested) return command
+    }
+    return undefined
+}
+
 interface ParsedCommand {
     command: ExternalApiCommand
     args: string[]
@@ -71,6 +128,18 @@ export function parseExternalCommand(
     if (command === "mode") {
         if (args.length !== 1 || !args[0])
             return { error: "mode needs one non-empty argument" }
+    } else if (command === "bindings") {
+        if (args.length < 1 || args.length > MAX_EXTERNAL_CONTEXTS)
+            return {
+                error: `bindings needs 1-${MAX_EXTERNAL_CONTEXTS} contexts`,
+            }
+        for (const context of args) {
+            if (!isExternalContext(context)) return { error: "invalid context" }
+        }
+    } else if (command === "runbinding") {
+        if (args.length !== 2 || !args[0] || !args[1])
+            return { error: "runbinding needs a context and a key" }
+        if (!isExternalContext(args[0])) return { error: "invalid context" }
     } else if (args.length !== 0) {
         return { error: `${command} takes no arguments` }
     }

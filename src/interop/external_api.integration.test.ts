@@ -48,6 +48,10 @@ test("a registered client can call the external API with sendMessage", async () 
     )
 
     registerExternalApi()
+    const runExternalBinding = jest.fn(async () => "")
+    const externalMaps: Record<string, Record<string, string>> = {
+        visual: { f: "hint -c .slack-format-button" },
+    }
     registerExternalApiContent({
         mode: mode => {
             contentState.mode = mode as any
@@ -56,6 +60,8 @@ test("a registered client can call the external API with sendMessage", async () 
             contentState.mode = "normal"
         },
         hint: async () => "",
+        externalBindingMap: context => externalMaps[context] || {},
+        runExternalBinding,
     })
 
     const response = await anyBrowser.runtime.sendMessage(TRIDACTYL_ID, {
@@ -83,6 +89,35 @@ test("a registered client can call the external API with sendMessage", async () 
         api: EXTERNAL_API_NAME,
         version: EXTERNAL_API_VERSION,
         mode: "normal",
-        commands: ["ping", "mode", "unfocus", "hint"],
+        commands: ["ping", "mode", "unfocus", "hint", "bindings", "runbinding"],
     })
+
+    const bindings = await anyBrowser.runtime.sendMessage(TRIDACTYL_ID, {
+        api: EXTERNAL_API_NAME,
+        version: EXTERNAL_API_VERSION,
+        command: "bindings",
+        args: ["normal", "visual"],
+    })
+
+    expect(bindings).toEqual({
+        ok: true,
+        bindings: { normal: [], visual: ["f"] },
+    })
+
+    const run = await anyBrowser.runtime.sendMessage(TRIDACTYL_ID, {
+        api: EXTERNAL_API_NAME,
+        version: EXTERNAL_API_VERSION,
+        command: "runbinding",
+        args: ["visual", "f"],
+    })
+
+    expect(run).toMatchObject({
+        ok: true,
+        handled: true,
+        mode: "normal",
+        hintActive: false,
+    })
+    expect(runExternalBinding).toHaveBeenCalledWith(
+        "hint -c .slack-format-button",
+    )
 })

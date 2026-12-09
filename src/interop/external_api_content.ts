@@ -8,8 +8,10 @@
 
 import {
     errorText,
+    externalBindingKeys,
     failure,
     parseExternalCommand,
+    resolveExternalBinding,
     serializeHintTarget,
 } from "@src/interop/external_api"
 import {
@@ -26,6 +28,9 @@ export interface ExternalApiDependencies {
     mode(mode: string): void
     unfocus(): void
     hint(): Promise<unknown>
+    /** Merged `externalmaps` and `external${context}maps`. */
+    externalBindingMap(context: string): Record<string, string>
+    runExternalBinding(command: string): Promise<unknown>
 }
 
 export function externalApiPostState(): ExternalApiState {
@@ -85,6 +90,33 @@ export async function handleExternalCommand(
                     ok: true,
                     status: "selected",
                     ...(target ? { target } : {}),
+                    ...externalApiPostState(),
+                }
+            }
+            case "bindings": {
+                const bindings: Record<string, string[]> = {}
+                for (const context of parsed.args)
+                    bindings[context] = externalBindingKeys(
+                        deps.externalBindingMap(context),
+                    )
+                return { ok: true, bindings }
+            }
+            case "runbinding": {
+                const [context, key] = parsed.args
+                const command = resolveExternalBinding(
+                    deps.externalBindingMap(context),
+                    key,
+                )
+                if (command === undefined)
+                    return {
+                        ok: true,
+                        handled: false,
+                        ...externalApiPostState(),
+                    }
+                await deps.runExternalBinding(command)
+                return {
+                    ok: true,
+                    handled: true,
                     ...externalApiPostState(),
                 }
             }

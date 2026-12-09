@@ -1,9 +1,12 @@
 /** Tests for Tridactyl's generic external extension API. */
 
 import {
+    EXTERNAL_INHERITS_KEY,
+    externalBindingKeys,
     failure,
     parseExternalRequest,
     REGISTERED_CLIENTS,
+    resolveExternalBinding,
     serializeHintTarget,
 } from "@src/interop/external_api"
 import {
@@ -29,6 +32,8 @@ function request(command: string, args: string[] = []) {
     }
 }
 
+const emptyBindings: Record<string, string> = {}
+
 function deps(
     overrides: Partial<ExternalApiDependencies> = {},
 ): ExternalApiDependencies {
@@ -40,6 +45,8 @@ function deps(
             contentState.mode = "normal"
         }),
         hint: jest.fn(async () => ""),
+        externalBindingMap: jest.fn(() => emptyBindings),
+        runExternalBinding: jest.fn(async () => undefined),
         ...overrides,
     }
 }
@@ -51,7 +58,7 @@ beforeEach(() => {
 })
 
 describe("protocol", () => {
-    test("accepts the four commands with valid arguments", () => {
+    test("accepts the commands with valid arguments", () => {
         for (const command of ["ping", "unfocus", "hint"]) {
             expect(parseExternalRequest(request(command))).toEqual({
                 command,
@@ -61,6 +68,20 @@ describe("protocol", () => {
         expect(parseExternalRequest(request("mode", ["normal"]))).toEqual({
             command: "mode",
             args: ["normal"],
+        })
+        expect(
+            parseExternalRequest(
+                request("bindings", ["normal", "visual", "visualline"]),
+            ),
+        ).toEqual({
+            command: "bindings",
+            args: ["normal", "visual", "visualline"],
+        })
+        expect(
+            parseExternalRequest(request("runbinding", ["visual", "<C-a>"])),
+        ).toEqual({
+            command: "runbinding",
+            args: ["visual", "<C-a>"],
         })
     })
 
@@ -73,6 +94,37 @@ describe("protocol", () => {
         [{ ...request("mode"), args: [1] }, "args must be strings"],
         [request("hint", ["-F"]), "hint takes no arguments"],
         [request("ping", ["x"]), "ping takes no arguments"],
+        [request("bindings"), "bindings needs 1-8 contexts"],
+        [request("bindings", []), "bindings needs 1-8 contexts"],
+        [
+            request("bindings", [
+                "normal",
+                "a",
+                "b",
+                "c",
+                "d",
+                "e",
+                "f",
+                "g",
+                "h",
+            ]),
+            "too many args",
+        ],
+        [request("bindings", ["../nmaps"]), "invalid context"],
+        [request("bindings", ["normal", ""]), "invalid context"],
+        [
+            request("runbinding", ["visual"]),
+            "runbinding needs a context and a key",
+        ],
+        [
+            request("runbinding", ["visual", ""]),
+            "runbinding needs a context and a key",
+        ],
+        [
+            request("runbinding", ["visual", "a", "b"]),
+            "runbinding needs a context and a key",
+        ],
+        [request("runbinding", ["../visual", "f"]), "invalid context"],
     ])("rejects %j", (message, error) => {
         expect(parseExternalRequest(message)).toEqual({ error })
     })
@@ -91,6 +143,32 @@ describe("protocol", () => {
             id: "target",
             href: "https://example.com/",
         })
+    })
+})
+
+describe("external bindings", () => {
+    test("canonicalises, filters and sorts keys", () => {
+        const keys = externalBindingKeys({
+            f: "hint -c .toolbar",
+            gg: "scrollto 0",
+            "<Space>": "hint -c .menu",
+            "<D-z>": "undo",
+            "<U-z>": "undo",
+            [EXTERNAL_INHERITS_KEY]: "nmaps",
+        })
+        expect(keys).toEqual(["<Space>", "f", "gg"])
+    })
+
+    test("resolves a requested key regardless of its spelling", () => {
+        const map = {
+            gg: "scrollto 0",
+            "<Space>": "hint -c .menu",
+        }
+        expect(resolveExternalBinding(map, "gg")).toBe("scrollto 0")
+        expect(resolveExternalBinding(map, "<Space>")).toBe("hint -c .menu")
+        expect(resolveExternalBinding(map, "g")).toBeUndefined()
+        expect(resolveExternalBinding(map, "<D-z>")).toBeUndefined()
+        expect(resolveExternalBinding(undefined, "f")).toBeUndefined()
     })
 })
 
@@ -160,7 +238,14 @@ describe("content handler", () => {
             ok: true,
             api: EXTERNAL_API_NAME,
             version: EXTERNAL_API_VERSION,
-            commands: ["ping", "mode", "unfocus", "hint"],
+            commands: [
+                "ping",
+                "mode",
+                "unfocus",
+                "hint",
+                "bindings",
+                "runbinding",
+            ],
             mode: "insert",
         })
         expect(dependencies.mode).not.toHaveBeenCalled()
@@ -249,5 +334,78 @@ describe("content handler", () => {
         await expect(
             handleExternalCommand("hint", ["-F"], deps()),
         ).resolves.toEqual(failure("hint takes no arguments"))
+    })
+
+    test("bindings merges shared and context maps without commands", async () => {
+        const dependencies = deps({
+            externalBindingMap: jest.fn((context: string) =>
+                context === "visual"
+                    ? { f: "hint -c .toolbar", "<D-z>": "undo" }
+                    : { gs: "hint -c .toolbar", f: "find" },
+            ),
+        })
+        await expect(
+            handleExternalCommand(
+                "bindings",
+                ["normal", "visual", "visualline"],
+                dependencies,
+            ),
+        ).resolves.toEqual({
+            ok: true,
+            bindings: {
+                normal: ["f", "gs"],
+                visual: ["f"],
+                visualline: ["f", "gs"],
+            },
+        })
+        expect(dependencies.externalBindingMap).toHaveBeenCalledWith("normal")
+        expect(dependencies.externalBindingMap).toHaveBeenCalledWith("visual")
+        expect(dependencies.externalBindingMap).toHaveBeenCalledWith(
+            "visualline",
+        )
+        expect(dependencies.runExternalBinding).not.toHaveBeenCalled()
+    })
+
+    test("runbinding executes the configured command and reports state", async () => {
+        const runExternalBinding = jest.fn(async () => undefined)
+        const dependencies = deps({
+            externalBindingMap: jest.fn(() => ({
+                f: "hint -c .toolbar",
+            })),
+            runExternalBinding,
+        })
+        contentState.mode = "normal"
+        await expect(
+            handleExternalCommand("runbinding", ["visual", "f"], dependencies),
+        ).resolves.toMatchObject({
+            ok: true,
+            handled: true,
+            mode: "normal",
+            hintActive: false,
+        })
+        expect(runExternalBinding).toHaveBeenCalledWith("hint -c .toolbar")
+        expect(dependencies.externalBindingMap).toHaveBeenCalledWith("visual")
+    })
+
+    test("runbinding reports a stale or unknown key as unhandled", async () => {
+        const dependencies = deps({
+            externalBindingMap: jest.fn(() => ({ f: "hint" })),
+        })
+        await expect(
+            handleExternalCommand("runbinding", ["visual", "g"], dependencies),
+        ).resolves.toMatchObject({ ok: true, handled: false })
+        expect(dependencies.runExternalBinding).not.toHaveBeenCalled()
+    })
+
+    test("runbinding turns a command failure into an error response", async () => {
+        const dependencies = deps({
+            externalBindingMap: jest.fn(() => ({ f: "hint" })),
+            runExternalBinding: jest.fn(async () => {
+                throw new Error("no hint targets")
+            }),
+        })
+        await expect(
+            handleExternalCommand("runbinding", ["visual", "f"], dependencies),
+        ).resolves.toEqual(failure("no hint targets"))
     })
 })
