@@ -31,7 +31,7 @@ A registered client can only send from a content script, because Tridactyl answe
 
 `mode` and `unfocus` keep Tridactyl's existing semantics. For a deterministic release, call `unfocus` and then `mode normal`, and check `editable` in the response.
 
-`hint` accepts only the target-selection subset of `:hint` arguments: `-c`/`-C` selectors, `-x` exclusions, `-f` text filters and `-J`. Callbacks (`-F`), command execution (`-W`), pipes, rapid/immediate modes, action/open modes, invisible elements and regex filters (`-fr`) are rejected. The host parses with `HintConfig`, re-serialises the validated configuration and runs only those canonical flags; raw client arguments never reach the hint implementation. An old host rejects arguments, so a client should retry the plain `hint`.
+`hint` accepts `:hint` arguments. The host parses them with `HintConfig` and rejects only the two code-execution paths: JavaScript callbacks (`-F`) and arbitrary excmds (`-W`). Every other flag is a capability the client may use, including selectors, filters, action/open modes and rapid hinting. The arguments are passed to the vanilla `hint` implementation after this check. An old host rejects arguments, so a client should retry the plain `hint`.
 
 ## External binding namespaces
 

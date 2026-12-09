@@ -332,36 +332,21 @@ describe("content handler", () => {
         ).resolves.toEqual(failure("no hint targets"))
     })
 
-    test("accepts only hint target-selection flags and canonicalises them", async () => {
+    test("passes hint arguments through unchanged", async () => {
         const hint = jest.fn(async () => "")
         const dependencies = deps({ hint })
+        const args = ["-Jc", ".toolbar", "-x", ".ignored", "-f", "Edit"]
         await expect(
-            handleExternalCommand(
-                "hint",
-                ["-Jc", ".toolbar", "-x", ".ignored", "-f", "Edit"],
-                dependencies,
-            ),
+            handleExternalCommand("hint", args, dependencies),
         ).resolves.toMatchObject({ ok: true, status: "cancelled" })
-        expect(hint).toHaveBeenCalledWith([
-            "-J",
-            "-c",
-            ".toolbar",
-            "-x",
-            ".ignored",
-            "-f",
-            "Edit",
-        ])
+        expect(hint).toHaveBeenCalledWith(args)
     })
 
-    test("keeps -C and a JavaScript-free selector", async () => {
+    test("passes other hint flags through as capabilities", async () => {
         const hint = jest.fn(async () => "")
         const dependencies = deps({ hint })
-        await handleExternalCommand(
-            "hint",
-            ["-J", "-C", ".toolbar"],
-            dependencies,
-        )
-        expect(hint).toHaveBeenCalledWith(["-J", "-C", ".toolbar"])
+        await handleExternalCommand("hint", ["-b"], dependencies)
+        expect(hint).toHaveBeenCalledWith(["-b"])
     })
 
     test("a plain hint still runs with no arguments", async () => {
@@ -374,16 +359,9 @@ describe("content handler", () => {
     test.each([
         [["-F", "e => e"], "hint callbacks are not allowed"],
         [["-W", "js", "alert(1)"], "hint excmds are not allowed"],
-        [["-pipe", "a", "href"], "hint -pipe is not allowed"],
-        [["-q"], "hint rapid mode is not allowed"],
-        [["-!"], "hint -! is not allowed"],
-        [["-V"], "hint -V is not allowed"],
-        [["-b"], "hint action flags are not allowed"],
-        [["-t"], "hint action flags are not allowed"],
-        [["-k"], "hint action flags are not allowed"],
-        [["-fr", "x+"], "hint -fr is not allowed"],
-        [["-Z"], "invalid hint arguments: unknown flag -Z"],
-    ])("rejects unsafe hint arguments %j", async (args, error) => {
+        [["-cF", ".toolbar", "e => e"], "hint callbacks are not allowed"],
+        [["-JcW", ".toolbar", "js", "alert(1)"], "hint excmds are not allowed"],
+    ])("rejects hint code-execution flags %j", async (args, error) => {
         const dependencies = deps()
         await expect(
             handleExternalCommand("hint", args, dependencies),
